@@ -32,6 +32,7 @@ http_archive(
     patches = [
         "@//third_party/xnnpack:windows_arm64.patch",
         "@//third_party/xnnpack:coffeelake_qc2w.patch",
+        "@//third_party/xnnpack:coffeelake_qc4w.patch",
     ],
     sha256 = "3dd175888ce02e283673d483e7458790ca258148f0c2558b1a7f1fc6cb8da83c",
     strip_prefix = "XNNPACK-edecd8af5e45bde84a36fa8220c80d6878824de2",

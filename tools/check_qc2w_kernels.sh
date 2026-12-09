@@ -13,14 +13,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Checks the Coffee Lake INT2 kernel patch against the XNNPACK pin in WORKSPACE.
+# Checks the Coffee Lake INT2 and INT4 kernel patches against the XNNPACK pin
+# in WORKSPACE.
 #
 # 1. Downloads the pinned XNNPACK archive and verifies its SHA-256.
 # 2. Applies the XNNPACK patches that WORKSPACE lists, in order.
 # 3. Regenerates every kernel built from the patched template and requires
 #    the checked-in generated files to match it.
-# 4. Builds tools/benchmark_cpu_qc2w.cc for both patched kernels and requires
-#    bitwise-identical output to the original kernels.
+# 4. Builds tools/benchmark_cpu_qc2w.cc and tools/benchmark_cpu_qc4w.cc for the
+#    four patched kernels and requires bitwise-identical output to the
+#    original kernels.
 #
 # Usage: tools/check_qc2w_kernels.sh [--bench] [WORK_DIR]
 #   --bench  also print the timing table after the correctness check.
@@ -120,16 +122,17 @@ echo "Regenerating kernels from src/qs8-gemm/MRx8c8-avxvnni.c.in"
 
 flags=(-O3 -mavx2 -mfma -I "${src}" -I "${src}/include" -I "${work}/pthreadpool")
 build_and_run() {
-  local prefix="$1" symbol="$2" mode="$3"
-  local kernel="${src}/src/${prefix}/gen/${prefix}-1x8c8-minmax-avx2-madd.c"
-  grep -q LITERT_LM_COFFEELAKE_QC2W "${kernel}"
+  local width="$1" prefix="$2" suffix="$3" symbol="$4" mode="$5"
+  local define="LITERT_LM_COFFEELAKE_${width^^}"
+  local kernel="${src}/src/${prefix}/gen/${prefix}-1x8c8-minmax-avx2-madd${suffix}.c"
+  grep -q "${define}" "${kernel}"
   "${cc}" -std=c11 -DNDEBUG "${flags[@]}" -c "${kernel}" \
     -o "${work}/${prefix}-original.o"
-  "${cc}" -std=c11 -DNDEBUG "${flags[@]}" -DLITERT_LM_COFFEELAKE_QC2W \
-    "-D${symbol}=litert_lm_coffeelake_qc2w_probe" -c "${kernel}" \
+  "${cc}" -std=c11 -DNDEBUG "${flags[@]}" "-D${define}" \
+    "-D${symbol}=litert_lm_coffeelake_${width}_probe" -c "${kernel}" \
     -o "${work}/${prefix}-coffeelake.o"
   # shellcheck disable=SC2086
-  "${cxx}" -std=c++20 "${flags[@]}" ${mode} "${repo}/tools/benchmark_cpu_qc2w.cc" \
+  "${cxx}" -std=c++20 "${flags[@]}" ${mode} "${repo}/tools/benchmark_cpu_${width}.cc" \
     "${work}/${prefix}-original.o" "${work}/${prefix}-coffeelake.o" \
     -o "${work}/${prefix}-probe"
   echo "${prefix}"
@@ -140,9 +143,14 @@ build_and_run() {
   fi
 }
 
-build_and_run qd8-f32-qc2w-gemm \
+build_and_run qc2w qd8-f32-qc2w-gemm "" \
   xnn_qd8_f32_qc2w_gemm_minmax_ukernel_1x8c8__avx2_madd ""
-build_and_run qs8-qc2w-gemm \
+build_and_run qc2w qs8-qc2w-gemm "" \
   xnn_qs8_qc2w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd \
   -DQC2W_STATIC_QUANTIZATION
-echo "Coffee Lake INT2 kernels match the original kernels bit for bit."
+build_and_run qc4w qd8-f32-qc4w-gemm -prfm \
+  xnn_qd8_f32_qc4w_gemm_minmax_ukernel_1x8c8__avx2_madd_prfm ""
+build_and_run qc4w qs8-qc4w-gemm -prfm \
+  xnn_qs8_qc4w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd_prfm \
+  -DQC4W_STATIC_QUANTIZATION
+echo "Coffee Lake INT2 and INT4 kernels match the original kernels bit for bit."
