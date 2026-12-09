@@ -216,8 +216,8 @@ check.
 
 On Linux or macOS with clang, `tools/check_qc2w_kernels.sh` fetches the pinned
 XNNPACK archive, applies the `WORKSPACE` patch list, checks that every
-generated `MRx8c8-avxvnni` kernel matches the patched template, and runs both
-probes' bitwise comparison. Add `--bench` to print the timing CSV as well. The
+generated `MRx8c8-avxvnni` kernel matches the patched template, and runs the
+bitwise comparison for the two INT2 and two INT4 kernels. Add `--bench` to print the timing CSV as well. The
 `coffeelake-qc2w-check` workflow runs the same script on GitHub-hosted runners
 when the XNNPACK pin or its patches change, and weekly.
 
@@ -227,15 +227,34 @@ For the same-source engine A/B, run one command from a configured checkout:
 pwsh -NoProfile -File tools/coffeelake_ab.ps1 -Model "$lab/models/gemma-4-E2B-it.litertlm"
 ```
 
-It builds `//c:litert-lm` from this checkout with and without
-`--config=coffeelake_qc2w`, so the two DLLs differ only in the kernel flag. It
+It builds `//c:litert-lm` from this checkout three times: plain, with
+`--config=coffeelake_qc2w`, and with `--config=coffeelake_qc2w
+--config=coffeelake_qc4w`, so the DLLs differ only in the kernel flags. It
 then runs `tools/benchmark_cpu.py` at two, four and six threads with five
 interleaved repetitions, runs a 64-token greedy decode on a fixed prompt with
-each DLL, and prints the decode change per thread count with
-`tools/coffeelake_ab_report.py`. A change marked as within run-to-run spread
-has overlapping minimum and maximum ranges. The script exits nonzero if the
-two builds generate different text. Pass `-BaseDll` and `-CandidateDll` to
+each DLL, and prints with `tools/coffeelake_ab_report.py` the decode change
+per thread count for each flagged build against the plain one, and for the
+INT4 flag on its own (the third build against the second). A change marked as
+within run-to-run spread has overlapping minimum and maximum ranges. The
+script exits nonzero if any build generates different text from the plain
+one. Pass `-BaseDll`, `-CandidateDll` and optionally `-CombinedDll` to
 re-measure existing DLLs without rebuilding.
+
+### AVX2 INT4 experiment
+
+`--config=coffeelake_qc4w` applies the same idea to the one-row INT4 kernels
+that XNNPACK picks on AVX2 (`qd8-f32-qc4w` and `qs8-qc4w`, `1x8c8` `madd`
+with prefetch). After subtracting the zero point of 8, a weight is between -8
+and 7 and an activation between 0 and 255, so one `maddubs` lane is between
+-4,080 and 3,570 and four summed lanes stay between -16,320 and 14,280. The
+candidate handles 32 k-values per step and widens to 32 bits once instead of
+four times. It is independent of `coffeelake_qc2w`; the A/B script measures
+it on top of the INT2 flag because that is how it would ship.
+
+The probe, `tools/benchmark_cpu_qc4w.cc`, passed 1,262,208 bitwise output
+comparisons per kernel. On a cloud Xeon the kernel-level gain was within
+run-to-run spread (7 to 13% at 8 MiB, 1 to 4% at 64 MiB), so treat the
+flag as unproven until the A/B on a Coffee Lake desktop shows a decode gain.
 
 ### Worker wait policy
 

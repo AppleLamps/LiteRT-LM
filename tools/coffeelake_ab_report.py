@@ -12,12 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Compare two native libraries in benchmark_cpu.py summary.json files.
+"""Compare native libraries in benchmark_cpu.py summary.json files.
 
-Prints one line per model, case and thread count with the candidate's median
-decode and prefill rates against the baseline's, and checks that greedy output
-hashes match. Exits with status 1 when any output differs or a configuration
-is missing for one of the two libraries.
+For each candidate, prints one line per model, case and thread count with its
+median decode and prefill rates against the baseline's. With more than one
+candidate, also compares each candidate with the one before it, so the gain of
+each added flag shows on its own. Checks that every candidate's greedy output
+hashes match the baseline's. Exits with status 1 when any output differs or a
+configuration is missing for one of the libraries.
 """
 
 import argparse
@@ -119,17 +121,34 @@ def main(argv=None):
   parser.add_argument("quality", type=Path, nargs="?",
                       help="--out directory for the --prompt-file run")
   parser.add_argument("--base", default="base")
-  parser.add_argument("--candidate", default="qc2w")
+  parser.add_argument("--candidate", action="append",
+                      help="Library label to compare; repeat for several "
+                      "(default: qc2w)")
   args = parser.parse_args(argv)
 
-  lines, problems = speed_report(load(args.speed), args.base, args.candidate)
+  candidates = args.candidate or ["qc2w"]
+  comparisons = [(args.base, name) for name in candidates]
+  comparisons += list(zip(candidates, candidates[1:]))
+  speed_rows = load(args.speed)
+  lines, problems = [], []
+  for old, new in comparisons:
+    if len(comparisons) > 1:
+      lines.append(f"== {new} against {old} ==")
+    section, section_problems = speed_report(speed_rows, old, new)
+    lines += section
+    problems += section_problems
   if args.quality:
-    quality_lines, quality_problems = quality_report(
-        load(args.quality), args.base, args.candidate)
-    lines += quality_lines
-    problems += quality_problems
-  if not lines and not problems:
-    problems.append(f"No results labelled {args.base} or {args.candidate}")
+    quality_rows = load(args.quality)
+    for name in candidates:
+      if len(candidates) > 1:
+        lines.append(f"== Greedy output of {name} against {args.base} ==")
+      quality_lines, quality_problems = quality_report(
+          quality_rows, args.base, name)
+      lines += quality_lines
+      problems += quality_problems
+  if not any(not line.startswith("==") for line in lines) and not problems:
+    problems.append(f"No results labelled {args.base} or "
+                    f"{', '.join(candidates)}")
   for line in lines:
     print(line)
   for problem in problems:

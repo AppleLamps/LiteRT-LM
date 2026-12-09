@@ -14,14 +14,17 @@
 
 <#
 .SYNOPSIS
-One-command A/B of --config=coffeelake_qc2w against the same tree without it.
+One-command A/B of the Coffee Lake kernel flags against the same tree without them.
 
 .DESCRIPTION
-Builds //c:litert-lm twice from this checkout, once plain and once with
---config=coffeelake_qc2w, so the only difference between the two DLLs is the
-Coffee Lake kernel flag. Then runs tools/benchmark_cpu.py on both DLLs with
-interleaved trials, runs a greedy fixed-prompt check, and prints the decode
-change per thread count and whether the generated text matched.
+Builds //c:litert-lm three times from this checkout: plain, with
+--config=coffeelake_qc2w (the INT2 kernels), and with both
+--config=coffeelake_qc2w and --config=coffeelake_qc4w (the INT2 and INT4
+kernels), so the only differences between the DLLs are those flags. Then runs
+tools/benchmark_cpu.py on all three with interleaved trials, runs a greedy
+fixed-prompt check, and prints the decode change per thread count for each
+build against the plain one and for the INT4 flag on its own, and whether the
+generated text matched.
 
 Needs Bazelisk, the Visual Studio C++ toolchain (see docs/coffeelake-cpu.md)
 and Python 3.11 or newer. The first run creates a virtual environment with
@@ -34,7 +37,8 @@ pwsh -NoProfile -File tools\coffeelake_ab.ps1 -Model D:\lab\models\gemma-4-E2B-i
 # Reuse DLLs from an earlier run and only re-measure.
 pwsh -NoProfile -File tools\coffeelake_ab.ps1 -Model D:\lab\models\gemma-4-E2B-it.litertlm `
     -BaseDll D:\lab\coffeelake-ab\20261209-1700\base.dll `
-    -CandidateDll D:\lab\coffeelake-ab\20261209-1700\qc2w.dll
+    -CandidateDll D:\lab\coffeelake-ab\20261209-1700\qc2w.dll `
+    -CombinedDll D:\lab\coffeelake-ab\20261209-1700\qc2w_qc4w.dll
 #>
 param(
     [Parameter(Mandatory)][string]$Model,
@@ -44,7 +48,8 @@ param(
     [int]$Decode = 128,
     [string]$Python = 'python',
     [string]$BaseDll,
-    [string]$CandidateDll
+    [string]$CandidateDll,
+    [string]$CombinedDll
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,16 +73,20 @@ Write-Output "Results go to $out"
 # 1. Two DLLs from the same tree.
 if ($BaseDll -or $CandidateDll) {
     if (-not ($BaseDll -and $CandidateDll)) {
-        throw 'Pass both -BaseDll and -CandidateDll, or neither.'
+        throw 'Pass both -BaseDll and -CandidateDll (and optionally -CombinedDll), or none.'
     }
     $base = (Resolve-Path -LiteralPath $BaseDll).Path
     $candidate = (Resolve-Path -LiteralPath $CandidateDll).Path
+    $combined = if ($CombinedDll) { (Resolve-Path -LiteralPath $CombinedDll).Path } else { $null }
+} elseif ($CombinedDll) {
+    throw 'Pass -CombinedDll together with -BaseDll and -CandidateDll.'
 } else {
     if (-not (Get-Command bazelisk -ErrorAction SilentlyContinue)) {
         throw 'bazelisk is not on PATH. See docs/coffeelake-cpu.md for the build setup.'
     }
     $base = Join-Path $out 'base.dll'
     $candidate = Join-Path $out 'qc2w.dll'
+    $combined = Join-Path $out 'qc2w_qc4w.dll'
     Push-Location -LiteralPath $repo
     try {
         Write-Output 'Building the baseline DLL'
@@ -90,6 +99,11 @@ if ($BaseDll -or $CandidateDll) {
             bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $candidate
+        Write-Output 'Building the coffeelake_qc2w + coffeelake_qc4w DLL'
+        Invoke-Checked 'Coffee Lake INT2 + INT4 build' {
+            bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w --config=coffeelake_qc4w //c:litert-lm
+        }
+        Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $combined
     } finally {
         Pop-Location
     }
@@ -97,7 +111,13 @@ if ($BaseDll -or $CandidateDll) {
 $baseHash = (Get-FileHash -LiteralPath $base -Algorithm SHA256).Hash
 $candidateHash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
 if ($baseHash -eq $candidateHash) {
-    throw 'The two DLLs are identical, so the coffeelake_qc2w flag had no effect.'
+    throw 'The base and qc2w DLLs are identical, so the coffeelake_qc2w flag had no effect.'
+}
+if ($combined) {
+    $combinedHash = (Get-FileHash -LiteralPath $combined -Algorithm SHA256).Hash
+    if ($combinedHash -eq $candidateHash) {
+        throw 'The qc2w and qc2w_qc4w DLLs are identical, so the coffeelake_qc4w flag had no effect.'
+    }
 }
 
 # 2. Python with the pinned bindings.
@@ -123,6 +143,11 @@ if ($LASTEXITCODE) {
 
 $driver = Join-Path $repo 'tools/benchmark_cpu.py'
 $libraries = @('--library', "base=$base", '--library', "qc2w=$candidate")
+$candidates = @('--candidate', 'qc2w')
+if ($combined) {
+    $libraries += @('--library', "qc2w_qc4w=$combined")
+    $candidates += @('--candidate', 'qc2w_qc4w')
+}
 
 # 3. Speed: synthetic 256-token prefill, then decode, interleaved trials.
 $speed = Join-Path $out 'speed'
@@ -146,7 +171,7 @@ Invoke-Checked 'Quality run' {
 
 # 5. Report.
 $report = Join-Path $out 'report.txt'
-& $venvPython -I (Join-Path $repo 'tools/coffeelake_ab_report.py') $speed $quality |
+& $venvPython -I (Join-Path $repo 'tools/coffeelake_ab_report.py') $speed $quality @candidates |
     Tee-Object -FilePath $report
 $status = $LASTEXITCODE
 Write-Output "Saved $report"
