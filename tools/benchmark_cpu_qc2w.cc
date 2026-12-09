@@ -19,11 +19,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <vector>
 
 #include "src/xnnpack/microparams.h"
+
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 extern "C" {
 #if defined(QC2W_STATIC_QUANTIZATION)
@@ -42,6 +47,23 @@ Qc2wKernel litert_lm_coffeelake_qc2w_probe;
 }
 
 namespace {
+
+void* AlignedAlloc(size_t bytes, size_t alignment) {
+#if defined(_WIN32)
+  return _aligned_malloc(bytes, alignment);
+#else
+  void* data = nullptr;
+  return posix_memalign(&data, alignment, bytes) == 0 ? data : nullptr;
+#endif
+}
+
+void AlignedFree(void* data) {
+#if defined(_WIN32)
+  _aligned_free(data);
+#else
+  std::free(data);
+#endif
+}
 
 #if defined(QC2W_STATIC_QUANTIZATION)
 using Output = int8_t;
@@ -104,15 +126,18 @@ void Run(Qc2wKernel* kernel, size_t channels, size_t width,
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  // --check-only runs the bitwise comparison and skips the timing loop.
+  const bool check_only =
+      argc > 1 && std::strcmp(argv[1], "--check-only") == 0;
   std::mt19937 rng(8700);
   constexpr size_t kChannels = 4096;
   constexpr size_t kWidth = 4096;
   constexpr size_t kShards = 16;
   const size_t shard_bytes = PackedBytes(kChannels, kWidth);
-  std::unique_ptr<uint8_t, decltype(&_aligned_free)> weights(
-      static_cast<uint8_t*>(_aligned_malloc(kShards * shard_bytes, 64)),
-      &_aligned_free);
+  std::unique_ptr<uint8_t, decltype(&AlignedFree)> weights(
+      static_cast<uint8_t*>(AlignedAlloc(kShards * shard_bytes, 64)),
+      &AlignedFree);
   if (!weights) return EXIT_FAILURE;
 
   // The XNNPACK kernel can read up to seven extra input bytes at a tail.
@@ -147,6 +172,7 @@ int main() {
     }
   }
   std::printf("Bitwise comparisons passed: %zu\n", comparisons);
+  if (check_only) return EXIT_SUCCESS;
   std::puts("kernel,working_set_mib,trial,gb_s");
   for (size_t shard_count : {size_t{1}, kShards}) {
     for (size_t shard = 0; shard < shard_count; ++shard) {
