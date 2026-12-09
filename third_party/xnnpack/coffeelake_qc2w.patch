@@ -1,0 +1,235 @@
+diff --git a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c b/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+index 343ea0a..d38f6c5 100644
+--- a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
++++ b/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+@@ -1,7 +1,7 @@
+ // clang-format off
+ // Auto-generated file. Do not edit!
+-//   Template: src/qs8-gemm/MRx8c8-avxvnni.c.in
+-//   Generator: tools/xngen
++//   Template: src\qs8-gemm\MRx8c8-avxvnni.c.in
++//   Generator: D:\litert-cfl-bazel\37vq2e3h\external\XNNPACK\tools\xngen
+ //
+ // Copyright 2024 Google LLC
+ //
+@@ -68,6 +68,13 @@ void xnn_qd8_f32_qc2w_gemm_minmax_ukernel_1x8c8__avx2_madd(
+ 
+     size_t k = kc;
+     while (k >= 32 * sizeof(int8_t)) {
++      #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        // Each 32 activation bytes consume 64 packed weight bytes.
++        // Prefetch eight blocks ahead while that address is in this tile.
++        if (k > 256 * sizeof(int8_t)) {
++          _mm_prefetch((const char*) w + 512, _MM_HINT_T0);
++        }
++      #endif
+       const __m256i va0x0 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0));
+       const __m256i va0x1 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8));
+       const __m256i va0x2 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16));
+@@ -91,6 +98,42 @@ void xnn_qd8_f32_qc2w_gemm_minmax_ukernel_1x8c8__avx2_madd(
+       const __m256i vb01234567xCDEF = _mm256_and_si256(vbs01234567xCDEF, vmask);
+       const __m256i vb89ABCDEFxCDEF = _mm256_and_si256(vbs89ABCDEFxCDEF, vmask);
+ 
++      #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        // An INT2 weight times an 8-bit activation is in [-510, 381]
++        // for either operand layout. Eight products fit in int16_t.
++        const __m256i vpartial0123_0 =
++            _mm256_maddubs_epi16(vb01234567x0123, va0x0);
++        const __m256i vpartial0123_1 =
++            _mm256_maddubs_epi16(vb01234567x4567, va0x1);
++        const __m256i vpartial0123_2 =
++            _mm256_maddubs_epi16(vb01234567x89AB, va0x2);
++        const __m256i vpartial0123_3 =
++            _mm256_maddubs_epi16(vb01234567xCDEF, va0x3);
++        const __m256i vsum_low0123 =
++            _mm256_add_epi16(vpartial0123_0, vpartial0123_1);
++        const __m256i vsum_high0123 =
++            _mm256_add_epi16(vpartial0123_2, vpartial0123_3);
++        const __m256i vsum0123 =
++            _mm256_add_epi16(vsum_low0123, vsum_high0123);
++        vacc0x0123 = _mm256_add_epi32(
++            vacc0x0123, _mm256_madd_epi16(vsum0123, _mm256_set1_epi16(1)));
++        const __m256i vpartial4567_0 =
++            _mm256_maddubs_epi16(vb89ABCDEFx0123, va0x0);
++        const __m256i vpartial4567_1 =
++            _mm256_maddubs_epi16(vb89ABCDEFx4567, va0x1);
++        const __m256i vpartial4567_2 =
++            _mm256_maddubs_epi16(vb89ABCDEFx89AB, va0x2);
++        const __m256i vpartial4567_3 =
++            _mm256_maddubs_epi16(vb89ABCDEFxCDEF, va0x3);
++        const __m256i vsum_low4567 =
++            _mm256_add_epi16(vpartial4567_0, vpartial4567_1);
++        const __m256i vsum_high4567 =
++            _mm256_add_epi16(vpartial4567_2, vpartial4567_3);
++        const __m256i vsum4567 =
++            _mm256_add_epi16(vsum_low4567, vsum_high4567);
++        vacc0x4567 = _mm256_add_epi32(
++            vacc0x4567, _mm256_madd_epi16(vsum4567, _mm256_set1_epi16(1)));
++      #else
+       vacc0x0123 = _mm256_dpbusd_epi32_madd_kzp0(vacc0x0123, vb01234567x0123, va0x0);
+       vacc0x4567 = _mm256_dpbusd_epi32_madd_kzp0(vacc0x4567, vb89ABCDEFx0123, va0x0);
+       vacc1x0x0123 = _mm256_dpbusd_epi32_madd_kzp0(vacc1x0x0123, vb01234567x4567, va0x1);
+@@ -99,6 +142,7 @@ void xnn_qd8_f32_qc2w_gemm_minmax_ukernel_1x8c8__avx2_madd(
+       vacc0x4567 = _mm256_dpbusd_epi32_madd_kzp0(vacc0x4567, vb89ABCDEFx89AB, va0x2);
+       vacc1x0x0123 = _mm256_dpbusd_epi32_madd_kzp0(vacc1x0x0123, vb01234567xCDEF, va0x3);
+       vacc1x0x4567 = _mm256_dpbusd_epi32_madd_kzp0(vacc1x0x4567, vb89ABCDEFxCDEF, va0x3);
++      #endif
+       w = (const int8_t*) w + 64;
+       k -= 32 * sizeof(int8_t);
+     }
+diff --git a/src/qs8-gemm/MRx8c8-avxvnni.c.in b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+index 2471a6b..1b832e4 100644
+--- a/src/qs8-gemm/MRx8c8-avxvnni.c.in
++++ b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+@@ -170,6 +170,14 @@ void xnn_${DATATYPE_SPEC}_gemm_minmax${REQUANTIZATION_SPEC}_ukernel_${MR}x8c8__$
+     size_t k = kc;
+     $if DATATYPE in ["QS8_QC2", "QC2_F32", "QC2_F16"] or (DATATYPE == "QD8_F32" and MR == 1):
+       while (k >= 32 * sizeof(int8_t)) {
++        $if DATATYPE in ["QC2_F32", "QS8_QC2"] and MR == 1 and AVX == 2 and VARIANT == "MADD":
++          #if defined(LITERT_LM_COFFEELAKE_QC2W)
++            // Each 32 activation bytes consume 64 packed weight bytes.
++            // Prefetch eight blocks ahead while that address is in this tile.
++            if (k > 256 * sizeof(int8_t)) {
++              _mm_prefetch((const char*) w + 512, _MM_HINT_T0);
++            }
++          #endif
+         $for M in range(MR):
+           $if VARIANT == "AVXVNNIINT8" or DATATYPE in ["QD8_F16", "QD8_F32", "QC4_F16", "QC4_F32", "QC2_F32", "QC2_F16"]:
+             const __m256i va${M}x0 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a${M}));
+@@ -257,6 +265,31 @@ void xnn_${DATATYPE_SPEC}_gemm_minmax${REQUANTIZATION_SPEC}_ukernel_${MR}x8c8__$
+           $if PREFETCH:
+             xnn_prefetch_to_l1((const int8_t*) w + 896);
+ 
++        $if DATATYPE in ["QC2_F32", "QS8_QC2"] and MR == 1 and AVX == 2 and VARIANT == "MADD":
++          #if defined(LITERT_LM_COFFEELAKE_QC2W)
++            // An INT2 weight times an 8-bit activation is in [-510, 381]
++            // for either operand layout. Eight products fit in int16_t.
++            $if DATATYPE == "QS8_QC2":
++              const __m256i vweight_zero_point = _mm256_set1_epi8(2);
++            $for HALF, CHANNELS in [("0123", "01234567"), ("4567", "89ABCDEF")]:
++              $for I, PLANE in enumerate(["0123", "4567", "89AB", "CDEF"]):
++                $if DATATYPE == "QS8_QC2":
++                  const __m256i vweight${HALF}_${I} =
++                      _mm256_sub_epi8(vb${CHANNELS}x${PLANE}, vweight_zero_point);
++                  const __m256i vpartial${HALF}_${I} =
++                      _mm256_maddubs_epi16(va0x${I}, vweight${HALF}_${I});
++                $else:
++                  const __m256i vpartial${HALF}_${I} =
++                      _mm256_maddubs_epi16(vb${CHANNELS}x${PLANE}, va0x${I});
++              const __m256i vsum_low${HALF} =
++                  _mm256_add_epi16(vpartial${HALF}_0, vpartial${HALF}_1);
++              const __m256i vsum_high${HALF} =
++                  _mm256_add_epi16(vpartial${HALF}_2, vpartial${HALF}_3);
++              const __m256i vsum${HALF} =
++                  _mm256_add_epi16(vsum_low${HALF}, vsum_high${HALF});
++              vacc0x${HALF} = _mm256_add_epi32(
++                  vacc0x${HALF}, _mm256_madd_epi16(vsum${HALF}, _mm256_set1_epi16(1)));
++          #else
+         $for M in range(MR):
+           vacc${M}x0123 = ${_MM256_DPBUSD_A_B("vacc%dx0123" % M, "va%dx0" % M, "vb01234567x0123")};
+           vacc${M}x4567 = ${_MM256_DPBUSD_A_B("vacc%dx4567" % M, "va%dx0" % M, "vb89ABCDEFx0123")};
+@@ -278,6 +311,8 @@ void xnn_${DATATYPE_SPEC}_gemm_minmax${REQUANTIZATION_SPEC}_ukernel_${MR}x8c8__$
+           $else:
+             vacc${M}x0123 = ${_MM256_DPBUSD_A_B("vacc%dx0123" % M, "va%dx3" % M, "vb01234567xCDEF")};
+             vacc${M}x4567 = ${_MM256_DPBUSD_A_B("vacc%dx4567" % M, "va%dx3" % M, "vb89ABCDEFxCDEF")};
++        $if DATATYPE in ["QC2_F32", "QS8_QC2"] and MR == 1 and AVX == 2 and VARIANT == "MADD":
++          #endif
+         $if DATATYPE in ["QS8_QC2", "QC2_F32", "QC2_F16"]:
+           w = (const int8_t*) w + 64;
+         $elif DATATYPE in ["QC4_F16", "QC4_F32", "QS8_QC4"]:
+diff --git a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c b/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+index b9f7b2e..a0d45f7 100644
+--- a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
++++ b/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+@@ -1,7 +1,7 @@
+ // clang-format off
+ // Auto-generated file. Do not edit!
+-//   Template: src/qs8-gemm/MRx8c8-avxvnni.c.in
+-//   Generator: tools/xngen
++//   Template: src\qs8-gemm\MRx8c8-avxvnni.c.in
++//   Generator: D:\litert-cfl-bazel\37vq2e3h\external\XNNPACK\tools\xngen
+ //
+ // Copyright 2024 Google LLC
+ //
+@@ -62,6 +62,13 @@ void xnn_qs8_qc2w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd(
+ 
+     size_t k = kc;
+     while (k >= 32 * sizeof(int8_t)) {
++      #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        // Each 32 activation bytes consume 64 packed weight bytes.
++        // Prefetch eight blocks ahead while that address is in this tile.
++        if (k > 256 * sizeof(int8_t)) {
++          _mm_prefetch((const char*) w + 512, _MM_HINT_T0);
++        }
++      #endif
+       const __m256i va0x0 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0)), vsign_mask);
+       const __m256i va0x1 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8)), vsign_mask);
+       const __m256i va0x2 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16)), vsign_mask);
+@@ -85,6 +92,59 @@ void xnn_qs8_qc2w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd(
+       __m256i vb01234567xCDEF = _mm256_and_si256(vbs01234567xCDEF, vmask);
+       __m256i vb89ABCDEFxCDEF = _mm256_and_si256(vbs89ABCDEFxCDEF, vmask);
+ 
++      #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        // An INT2 weight times an 8-bit activation is in [-510, 381]
++        // for either operand layout. Eight products fit in int16_t.
++        const __m256i vweight_zero_point = _mm256_set1_epi8(2);
++        const __m256i vweight0123_0 =
++            _mm256_sub_epi8(vb01234567x0123, vweight_zero_point);
++        const __m256i vpartial0123_0 =
++            _mm256_maddubs_epi16(va0x0, vweight0123_0);
++        const __m256i vweight0123_1 =
++            _mm256_sub_epi8(vb01234567x4567, vweight_zero_point);
++        const __m256i vpartial0123_1 =
++            _mm256_maddubs_epi16(va0x1, vweight0123_1);
++        const __m256i vweight0123_2 =
++            _mm256_sub_epi8(vb01234567x89AB, vweight_zero_point);
++        const __m256i vpartial0123_2 =
++            _mm256_maddubs_epi16(va0x2, vweight0123_2);
++        const __m256i vweight0123_3 =
++            _mm256_sub_epi8(vb01234567xCDEF, vweight_zero_point);
++        const __m256i vpartial0123_3 =
++            _mm256_maddubs_epi16(va0x3, vweight0123_3);
++        const __m256i vsum_low0123 =
++            _mm256_add_epi16(vpartial0123_0, vpartial0123_1);
++        const __m256i vsum_high0123 =
++            _mm256_add_epi16(vpartial0123_2, vpartial0123_3);
++        const __m256i vsum0123 =
++            _mm256_add_epi16(vsum_low0123, vsum_high0123);
++        vacc0x0123 = _mm256_add_epi32(
++            vacc0x0123, _mm256_madd_epi16(vsum0123, _mm256_set1_epi16(1)));
++        const __m256i vweight4567_0 =
++            _mm256_sub_epi8(vb89ABCDEFx0123, vweight_zero_point);
++        const __m256i vpartial4567_0 =
++            _mm256_maddubs_epi16(va0x0, vweight4567_0);
++        const __m256i vweight4567_1 =
++            _mm256_sub_epi8(vb89ABCDEFx4567, vweight_zero_point);
++        const __m256i vpartial4567_1 =
++            _mm256_maddubs_epi16(va0x1, vweight4567_1);
++        const __m256i vweight4567_2 =
++            _mm256_sub_epi8(vb89ABCDEFx89AB, vweight_zero_point);
++        const __m256i vpartial4567_2 =
++            _mm256_maddubs_epi16(va0x2, vweight4567_2);
++        const __m256i vweight4567_3 =
++            _mm256_sub_epi8(vb89ABCDEFxCDEF, vweight_zero_point);
++        const __m256i vpartial4567_3 =
++            _mm256_maddubs_epi16(va0x3, vweight4567_3);
++        const __m256i vsum_low4567 =
++            _mm256_add_epi16(vpartial4567_0, vpartial4567_1);
++        const __m256i vsum_high4567 =
++            _mm256_add_epi16(vpartial4567_2, vpartial4567_3);
++        const __m256i vsum4567 =
++            _mm256_add_epi16(vsum_low4567, vsum_high4567);
++        vacc0x4567 = _mm256_add_epi32(
++            vacc0x4567, _mm256_madd_epi16(vsum4567, _mm256_set1_epi16(1)));
++      #else
+       vacc0x0123 = _mm256_dpbusd_epi32_madd_kzp2(vacc0x0123, va0x0, vb01234567x0123);
+       vacc0x4567 = _mm256_dpbusd_epi32_madd_kzp2(vacc0x4567, va0x0, vb89ABCDEFx0123);
+       vacc1x0x0123 = _mm256_dpbusd_epi32_madd_kzp2(vacc1x0x0123, va0x1, vb01234567x4567);
+@@ -93,6 +153,7 @@ void xnn_qs8_qc2w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd(
+       vacc0x4567 = _mm256_dpbusd_epi32_madd_kzp2(vacc0x4567, va0x2, vb89ABCDEFx89AB);
+       vacc1x0x0123 = _mm256_dpbusd_epi32_madd_kzp2(vacc1x0x0123, va0x3, vb01234567xCDEF);
+       vacc1x0x4567 = _mm256_dpbusd_epi32_madd_kzp2(vacc1x0x4567, va0x3, vb89ABCDEFxCDEF);
++      #endif
+       w = (const int8_t*) w + 64;
+       k -= 32 * sizeof(int8_t);
+     }

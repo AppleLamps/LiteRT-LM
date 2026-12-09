@@ -428,6 +428,10 @@ build:avx_win --copt=/arch:AVX
 build:linux_x86_64 --copt=-mavx2
 build:windows_x86_64 --copt=/arch:AVX2
 
+# Enable the experimental one-row int2 kernels in two XNNPACK source files.
+build:coffeelake_qc2w --per_file_copt=qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd[.]c$@-DLITERT_LM_COFFEELAKE_QC2W
+build:coffeelake_qc2w --per_file_copt=qs8-qc2w-gemm-1x8c8-minmax-avx2-madd[.]c$@-DLITERT_LM_COFFEELAKE_QC2W
+
 # Windows ARM64 (native or cross-compiled from x86_64) with MSVC.
 # --cpu is needed by deps that select on it (e.g. XNNPACK); cl.exe lacks
 # ACLE support for XNNPACK's fp16-vector and SME kernels.
