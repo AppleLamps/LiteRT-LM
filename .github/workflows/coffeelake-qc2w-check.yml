@@ -1,0 +1,49 @@
+name: Coffee Lake INT2 kernel check
+
+# Runs on a free GitHub-hosted runner. It downloads the XNNPACK version pinned
+# in WORKSPACE, applies the XNNPACK patches, and requires the patched INT2
+# kernels to match the originals bit for bit (tools/check_qc2w_kernels.sh).
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "WORKSPACE"
+      - ".bazelrc"
+      - "third_party/xnnpack/**"
+      - "tools/benchmark_cpu_qc2w.cc"
+      - "tools/check_qc2w_kernels.sh"
+      - ".github/workflows/coffeelake-qc2w-check.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "WORKSPACE"
+      - ".bazelrc"
+      - "third_party/xnnpack/**"
+      - "tools/benchmark_cpu_qc2w.cc"
+      - "tools/check_qc2w_kernels.sh"
+      - ".github/workflows/coffeelake-qc2w-check.yml"
+  schedule:
+    - cron: "0 9 * * 1"  # Mondays, to catch download or toolchain drift.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Bit-exact INT2 kernel check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the patched kernels
+        run: tools/check_qc2w_kernels.sh "${RUNNER_TEMP}/qc2w"
