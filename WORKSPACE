@@ -29,7 +29,10 @@ load("//:android_ndk_env.bzl", "check_android_ndk_env", "stub_local_config_andro
 http_archive(
     name = "XNNPACK",
     patch_args = ["-p1"],
-    patches = ["@//third_party/xnnpack:windows_arm64.patch"],
+    patches = [
+        "@//third_party/xnnpack:windows_arm64.patch",
+        "@//third_party/xnnpack:coffeelake_qc2w.patch",
+    ],
     sha256 = "3dd175888ce02e283673d483e7458790ca258148f0c2558b1a7f1fc6cb8da83c",
     strip_prefix = "XNNPACK-edecd8af5e45bde84a36fa8220c80d6878824de2",
     urls = [
