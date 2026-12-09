@@ -214,6 +214,29 @@ Pass the Bazel external repository paths from a configured build of this
 branch. The probe uses native LLVM-MinGW and prints CSV after its correctness
 check.
 
+On Linux or macOS with clang, `tools/check_qc2w_kernels.sh` fetches the pinned
+XNNPACK archive, applies the `WORKSPACE` patch list, checks that every
+generated `MRx8c8-avxvnni` kernel matches the patched template, and runs both
+probes' bitwise comparison. Add `--bench` to print the timing CSV as well. The
+`coffeelake-qc2w-check` workflow runs the same script on GitHub-hosted runners
+when the XNNPACK pin or its patches change, and weekly.
+
+For the same-source engine A/B, run one command from a configured checkout:
+
+```powershell
+pwsh -NoProfile -File tools/coffeelake_ab.ps1 -Model "$lab/models/gemma-4-E2B-it.litertlm"
+```
+
+It builds `//c:litert-lm` from this checkout with and without
+`--config=coffeelake_qc2w`, so the two DLLs differ only in the kernel flag. It
+then runs `tools/benchmark_cpu.py` at two, four and six threads with five
+interleaved repetitions, runs a 64-token greedy decode on a fixed prompt with
+each DLL, and prints the decode change per thread count with
+`tools/coffeelake_ab_report.py`. A change marked as within run-to-run spread
+has overlapping minimum and maximum ranges. The script exits nonzero if the
+two builds generate different text. Pass `-BaseDll` and `-CandidateDll` to
+re-measure existing DLLs without rebuilding.
+
 ### Worker wait policy
 
 For short parallel dispatches, a probe using the pinned pthreadpool with
