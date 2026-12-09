@@ -432,6 +432,11 @@ build:windows_x86_64 --copt=/arch:AVX2
 build:coffeelake_qc2w --per_file_copt=qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd[.]c$@-DLITERT_LM_COFFEELAKE_QC2W
 build:coffeelake_qc2w --per_file_copt=qs8-qc2w-gemm-1x8c8-minmax-avx2-madd[.]c$@-DLITERT_LM_COFFEELAKE_QC2W
 
+# Enable the experimental one-row int4 kernels in two XNNPACK source files.
+# Independent of coffeelake_qc2w; pass both to get both.
+build:coffeelake_qc4w --per_file_copt=qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm[.]c$@-DLITERT_LM_COFFEELAKE_QC4W
+build:coffeelake_qc4w --per_file_copt=qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm[.]c$@-DLITERT_LM_COFFEELAKE_QC4W
+
 # Windows ARM64 (native or cross-compiled from x86_64) with MSVC.
 # --cpu is needed by deps that select on it (e.g. XNNPACK); cl.exe lacks
 # ACLE support for XNNPACK's fp16-vector and SME kernels.

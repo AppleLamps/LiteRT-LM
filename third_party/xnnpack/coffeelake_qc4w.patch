@@ -1,0 +1,160 @@
+diff --git a/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c b/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+--- a/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
++++ b/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+@@ -63,6 +63,51 @@
+     w = (const int32_t*) w + 8;
+ 
+     size_t k = kc;
++    #if defined(LITERT_LM_COFFEELAKE_QC4W)
++      // Weights are u4 - 8 in [-8, 7] and activations u8, so each maddubs
++      // lane is in [-4080, 3570] and four summed lanes stay in
++      // [-16320, 14280]: int16 holds them exactly and one madd widens 32
++      // k-values instead of eight.
++      {
++        const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
++        const __m256i vone = _mm256_set1_epi16(1);
++        while (k >= 32 * sizeof(int8_t)) {
++          const __m256i va0x0 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 0));
++          const __m256i va0x1 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8));
++          const __m256i va0x2 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16));
++          const __m256i va0x3 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 24));
++          a0 += 32;
++
++          const __m256i vbb0 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 0));
++          const __m256i vbb1 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 32));
++          const __m256i vbb2 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 64));
++          const __m256i vbb3 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 96));
++          xnn_prefetch_to_l1((const int8_t*) w + 960);
++          xnn_prefetch_to_l1((const int8_t*) w + 1024);
++          const __m256i vb0lo = _mm256_sub_epi8(_mm256_and_si256(vbb0, vmask), vkernel_zero_point);
++          const __m256i vb0hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb0, 4), vmask), vkernel_zero_point);
++          const __m256i vb1lo = _mm256_sub_epi8(_mm256_and_si256(vbb1, vmask), vkernel_zero_point);
++          const __m256i vb1hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb1, 4), vmask), vkernel_zero_point);
++          const __m256i vb2lo = _mm256_sub_epi8(_mm256_and_si256(vbb2, vmask), vkernel_zero_point);
++          const __m256i vb2hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb2, 4), vmask), vkernel_zero_point);
++          const __m256i vb3lo = _mm256_sub_epi8(_mm256_and_si256(vbb3, vmask), vkernel_zero_point);
++          const __m256i vb3hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb3, 4), vmask), vkernel_zero_point);
++          __m256i vsum0123 = _mm256_maddubs_epi16(va0x0, vb0lo);
++          __m256i vsum4567 = _mm256_maddubs_epi16(va0x0, vb1lo);
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x1, vb0hi));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x1, vb1hi));
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x2, vb2lo));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x2, vb3lo));
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x3, vb2hi));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x3, vb3hi));
++          vacc0x0123 = _mm256_add_epi32(vacc0x0123, _mm256_madd_epi16(vsum0123, vone));
++          vacc0x4567 = _mm256_add_epi32(vacc0x4567, _mm256_madd_epi16(vsum4567, vone));
++
++          w = (const int8_t*) w + 128;
++          k -= 32 * sizeof(int8_t);
++        }
++      }
++    #endif
+     while (k >= 16 * sizeof(int8_t)) {
+       const __m256i va0x01234567 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0));
+       const __m256i va0x89ABCDEF = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8));
+diff --git a/src/qs8-gemm/MRx8c8-avxvnni.c.in b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+--- a/src/qs8-gemm/MRx8c8-avxvnni.c.in
++++ b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+@@ -321,6 +321,46 @@
+           w = (const int8_t*) w + 256;
+         k -= 32 * sizeof(int8_t);
+       }
++    $if DATATYPE in ["QC4_F32", "QS8_QC4"] and MR == 1 and AVX == 2 and VARIANT == "MADD" and PREFETCH:
++      #if defined(LITERT_LM_COFFEELAKE_QC4W)
++        // Weights are u4 - 8 in [-8, 7] and activations u8, so each maddubs
++        // lane is in [-4080, 3570] and four summed lanes stay in
++        // [-16320, 14280]: int16 holds them exactly and one madd widens 32
++        // k-values instead of eight.
++        {
++          const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
++          const __m256i vone = _mm256_set1_epi16(1);
++          while (k >= 32 * sizeof(int8_t)) {
++            $for I in range(4):
++              $if DATATYPE == "QS8_QC4":
++                const __m256i va0x${I} = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + ${I * 8})), vsign_mask);
++              $else:
++                const __m256i va0x${I} = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + ${I * 8}));
++            a0 += 32;
++
++            $for I in range(4):
++              const __m256i vbb${I} = _mm256_load_si256((const __m256i*) ((const int8_t*) w + ${I * 32}));
++            xnn_prefetch_to_l1((const int8_t*) w + 960);
++            xnn_prefetch_to_l1((const int8_t*) w + 1024);
++            $for I in range(4):
++              const __m256i vb${I}lo = _mm256_sub_epi8(_mm256_and_si256(vbb${I}, vmask), vkernel_zero_point);
++              const __m256i vb${I}hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb${I}, 4), vmask), vkernel_zero_point);
++            __m256i vsum0123 = _mm256_maddubs_epi16(va0x0, vb0lo);
++            __m256i vsum4567 = _mm256_maddubs_epi16(va0x0, vb1lo);
++            vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x1, vb0hi));
++            vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x1, vb1hi));
++            vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x2, vb2lo));
++            vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x2, vb3lo));
++            vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x3, vb2hi));
++            vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x3, vb3hi));
++            vacc0x0123 = _mm256_add_epi32(vacc0x0123, _mm256_madd_epi16(vsum0123, vone));
++            vacc0x4567 = _mm256_add_epi32(vacc0x4567, _mm256_madd_epi16(vsum4567, vone));
++
++            w = (const int8_t*) w + 128;
++            k -= 32 * sizeof(int8_t);
++          }
++        }
++      #endif
+     while (k >= 16 * sizeof(int8_t)) {
+       $for M in range(MR):
+         $if VARIANT == "AVXVNNIINT8" or DATATYPE in ["QD8_F16", "QD8_F32", "QC4_F16", "QC4_F32", "QC2_F32", "QC2_F16"]:
+diff --git a/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c b/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+--- a/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
++++ b/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+@@ -62,6 +62,51 @@
+     w = (const int32_t*) w + 8;
+ 
+     size_t k = kc;
++    #if defined(LITERT_LM_COFFEELAKE_QC4W)
++      // Weights are u4 - 8 in [-8, 7] and activations u8, so each maddubs
++      // lane is in [-4080, 3570] and four summed lanes stay in
++      // [-16320, 14280]: int16 holds them exactly and one madd widens 32
++      // k-values instead of eight.
++      {
++        const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
++        const __m256i vone = _mm256_set1_epi16(1);
++        while (k >= 32 * sizeof(int8_t)) {
++          const __m256i va0x0 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 0)), vsign_mask);
++          const __m256i va0x1 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8)), vsign_mask);
++          const __m256i va0x2 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16)), vsign_mask);
++          const __m256i va0x3 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 24)), vsign_mask);
++          a0 += 32;
++
++          const __m256i vbb0 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 0));
++          const __m256i vbb1 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 32));
++          const __m256i vbb2 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 64));
++          const __m256i vbb3 = _mm256_load_si256((const __m256i*) ((const int8_t*) w + 96));
++          xnn_prefetch_to_l1((const int8_t*) w + 960);
++          xnn_prefetch_to_l1((const int8_t*) w + 1024);
++          const __m256i vb0lo = _mm256_sub_epi8(_mm256_and_si256(vbb0, vmask), vkernel_zero_point);
++          const __m256i vb0hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb0, 4), vmask), vkernel_zero_point);
++          const __m256i vb1lo = _mm256_sub_epi8(_mm256_and_si256(vbb1, vmask), vkernel_zero_point);
++          const __m256i vb1hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb1, 4), vmask), vkernel_zero_point);
++          const __m256i vb2lo = _mm256_sub_epi8(_mm256_and_si256(vbb2, vmask), vkernel_zero_point);
++          const __m256i vb2hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb2, 4), vmask), vkernel_zero_point);
++          const __m256i vb3lo = _mm256_sub_epi8(_mm256_and_si256(vbb3, vmask), vkernel_zero_point);
++          const __m256i vb3hi = _mm256_sub_epi8(_mm256_and_si256(_mm256_srli_epi32(vbb3, 4), vmask), vkernel_zero_point);
++          __m256i vsum0123 = _mm256_maddubs_epi16(va0x0, vb0lo);
++          __m256i vsum4567 = _mm256_maddubs_epi16(va0x0, vb1lo);
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x1, vb0hi));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x1, vb1hi));
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x2, vb2lo));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x2, vb3lo));
++          vsum0123 = _mm256_add_epi16(vsum0123, _mm256_maddubs_epi16(va0x3, vb2hi));
++          vsum4567 = _mm256_add_epi16(vsum4567, _mm256_maddubs_epi16(va0x3, vb3hi));
++          vacc0x0123 = _mm256_add_epi32(vacc0x0123, _mm256_madd_epi16(vsum0123, vone));
++          vacc0x4567 = _mm256_add_epi32(vacc0x4567, _mm256_madd_epi16(vsum4567, vone));
++
++          w = (const int8_t*) w + 128;
++          k -= 32 * sizeof(int8_t);
++        }
++      }
++    #endif
+     while (k >= 16 * sizeof(int8_t)) {
+       const __m256i va0x01234567 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0)), vsign_mask);
+       const __m256i va0x89ABCDEF = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8)), vsign_mask);

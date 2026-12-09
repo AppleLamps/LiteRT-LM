@@ -2,16 +2,6 @@ diff --git a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.
 index 343ea0a..d38f6c5 100644
 --- a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
 +++ b/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
-@@ -1,7 +1,7 @@
- // clang-format off
- // Auto-generated file. Do not edit!
--//   Template: src/qs8-gemm/MRx8c8-avxvnni.c.in
--//   Generator: tools/xngen
-+//   Template: src\qs8-gemm\MRx8c8-avxvnni.c.in
-+//   Generator: D:\litert-cfl-bazel\37vq2e3h\external\XNNPACK\tools\xngen
- //
- // Copyright 2024 Google LLC
- //
 @@ -68,6 +68,13 @@ void xnn_qd8_f32_qc2w_gemm_minmax_ukernel_1x8c8__avx2_madd(
  
      size_t k = kc;
@@ -141,16 +131,6 @@ diff --git a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c b/src/
 index b9f7b2e..a0d45f7 100644
 --- a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
 +++ b/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
-@@ -1,7 +1,7 @@
- // clang-format off
- // Auto-generated file. Do not edit!
--//   Template: src/qs8-gemm/MRx8c8-avxvnni.c.in
--//   Generator: tools/xngen
-+//   Template: src\qs8-gemm\MRx8c8-avxvnni.c.in
-+//   Generator: D:\litert-cfl-bazel\37vq2e3h\external\XNNPACK\tools\xngen
- //
- // Copyright 2024 Google LLC
- //
 @@ -62,6 +62,13 @@ void xnn_qs8_qc2w_gemm_minmax_fp32_ukernel_1x8c8__avx2_madd(
  
      size_t k = kc;
