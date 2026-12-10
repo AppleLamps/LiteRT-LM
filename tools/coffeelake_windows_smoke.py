@@ -59,7 +59,7 @@ def run_bazel(command, *args, capture=False):
 
 def check_compile_actions(enabled, graph):
   seen = set()
-  for action in graph["actions"]:
+  for action in graph.get("actions", []):
     args = list(action.get("arguments", []))
     for params in action.get("paramFiles", []):
       args.extend(params.get("arguments", []))
@@ -85,7 +85,8 @@ def check_compile_actions(enabled, graph):
 def smoke_dlls(output):
   libraries = []
   filenames = "|".join(name.replace(".", "[.]") for name in KERNELS)
-  query = f'inputs("({filenames})$", mnemonic("CppCompile", deps(//c:litert-lm)))'
+  # aquery matches the entire execution path, including the external repo.
+  query = f'inputs(".*({filenames})$", mnemonic("CppCompile", deps(//c:litert-lm)))'
   for label, enabled in BUILDS.items():
     print(f"Checking {label} Windows DLL", flush=True)
     configs = [f"--config=coffeelake_{kind.lower()}" for kind in enabled]
@@ -125,17 +126,19 @@ def smoke_dispatch():
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--output", type=Path, help="Directory for DLLs and decode logs")
+  parser.add_argument("--check", choices=("all", "dlls", "dispatch"), default="all")
   args = parser.parse_args()
   if os.name != "nt":
     raise SystemExit("The DLL smoke test requires Windows x64")
-  # Keep Bazel and DLL paths short on Windows. Preserve the per-worker logs in
-  # the GitHub runner's temporary directory when the test fails.
-  output = args.output or Path(tempfile.mkdtemp(prefix="litert-smoke-"))
-  output.mkdir(parents=True, exist_ok=True)
-  print(f"DLL smoke logs: {output}", flush=True)
   try:
-    smoke_dlls(output)
-    smoke_dispatch()
+    if args.check in ("all", "dlls"):
+      # Keep Bazel and DLL paths short on Windows.
+      output = args.output or Path(tempfile.mkdtemp(prefix="litert-smoke-"))
+      output.mkdir(parents=True, exist_ok=True)
+      print(f"DLL smoke logs: {output}", flush=True)
+      smoke_dlls(output)
+    if args.check in ("all", "dispatch"):
+      smoke_dispatch()
   except subprocess.CalledProcessError as error:
     if error.stdout:
       print(error.stdout, file=sys.stderr)
