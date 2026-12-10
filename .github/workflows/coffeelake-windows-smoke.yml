@@ -8,6 +8,7 @@ on:
       - WORKSPACE
       - 'c/**'
       - 'runtime/framework/resource_management/**'
+      - 'third_party/tensorflow/**'
       - 'third_party/xnnpack/**'
       - 'tools/*coffeelake*'
       - 'tools/benchmark_cpu.py'
@@ -19,6 +20,7 @@ on:
       - WORKSPACE
       - 'c/**'
       - 'runtime/framework/resource_management/**'
+      - 'third_party/tensorflow/**'
       - 'third_party/xnnpack/**'
       - 'tools/*coffeelake*'
       - 'tools/benchmark_cpu.py'
