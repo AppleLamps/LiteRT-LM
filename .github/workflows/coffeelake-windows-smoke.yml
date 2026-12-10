@@ -38,7 +38,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     env:
-      BAZEL_SH: C:\Program Files\Git\bin\bash.exe
+      BAZEL_SH: C:\Program Files\Git\usr\bin\bash.exe
       ANDROID_NDK_HOME: ''
       ANDROID_NDK_ROOT: ''
     steps:
@@ -50,16 +50,38 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install smoke-test dependencies
+        id: dependencies
         run: |
+          $gitTools = Split-Path -Parent $env:BAZEL_SH
+          if (-not (Test-Path -LiteralPath $env:BAZEL_SH -PathType Leaf)) {
+            throw "Git for Windows Bash was not found at $env:BAZEL_SH"
+          }
+          # TensorFlow repository rules resolve a bare bash command through PATH.
+          $gitTools >> $env:GITHUB_PATH
           if (-not (Get-Command bazelisk.exe -ErrorAction SilentlyContinue)) {
             choco install bazelisk -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           python -m pip install litert-lm-api==0.20.1
       - name: Check the three DLL builds and four AVX2 dispatch paths
-        run: python tools/coffeelake_windows_smoke.py
+        id: smoke
+        run: |
+          if ((Get-Command bash.exe).Source -ne $env:BAZEL_SH) {
+            throw 'Bazel repository rules must find Git for Windows Bash first'
+          }
+          python tools/coffeelake_windows_smoke.py --output "$env:RUNNER_TEMP/coffeelake-smoke"
+      - name: Save validated Windows DLLs and decode records
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874 # v4.4.0
+        with:
+          name: coffeelake-windows-dlls
+          path: |
+            ${{ runner.temp }}/coffeelake-smoke/*.dll
+            ${{ runner.temp }}/coffeelake-smoke/decode
+          if-no-files-found: error
       - name: Test callback cancellation during session release
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: >-
-          bazelisk.exe test --config=windows_x86_64 --test_output=errors
+          bazelisk.exe test -c opt --config=windows_x86_64 --test_output=all
+          --nocache_test_results
           '--test_filter=*CancelFromDecodeCallbackThenRelease*DoesNotDeadlock*'
           //runtime/framework/resource_management:execution_manager_test

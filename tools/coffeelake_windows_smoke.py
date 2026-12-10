@@ -15,6 +15,7 @@
 
 """Check the Windows DLL builds and execute the four patched XNNPACK paths."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -91,6 +92,7 @@ def smoke_dlls(output):
     graph = run_bazel(("aquery",), *configs, "--output=jsonproto",
                       "--include_param_files", query, capture=True)
     check_compile_actions(enabled, json.loads(graph))
+    print(f"{label}: expected defines verified for all four sources", flush=True)
     run_bazel(("build",), *configs, "//c:litert-lm")
     target = output / f"{label}.dll"
     shutil.copyfile(REPO / "bazel-bin/c/litert-lm.dll", target)
@@ -121,11 +123,15 @@ def smoke_dispatch():
 
 
 def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--output", type=Path, help="Directory for DLLs and decode logs")
+  args = parser.parse_args()
   if os.name != "nt":
     raise SystemExit("The DLL smoke test requires Windows x64")
   # Keep Bazel and DLL paths short on Windows. Preserve the per-worker logs in
   # the GitHub runner's temporary directory when the test fails.
-  output = Path(tempfile.mkdtemp(prefix="litert-smoke-"))
+  output = args.output or Path(tempfile.mkdtemp(prefix="litert-smoke-"))
+  output.mkdir(parents=True, exist_ok=True)
   print(f"DLL smoke logs: {output}", flush=True)
   try:
     smoke_dlls(output)
