@@ -217,6 +217,15 @@ def parse_library(value):
   return name, str(Path(path).resolve())
 
 
+def configuration_settings(config, decode):
+  model_info, library_info, (context, prefill), threads, affinity, speculation = config
+  model, model_hash = model_info
+  label, _ = library_info
+  return dict(model=str(model), model_sha256=model_hash, label=label,
+              context=context, prefill=prefill, decode=decode, threads=threads,
+              affinity=affinity or 0, speculation=speculation)
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--model", type=Path, action="append", required=True)
@@ -257,6 +266,9 @@ def main():
   paths = args.model + [path for path in (args.prompt_file, args.score_file) if path]
   if any(not path.is_file() for path in paths):
     parser.error("Every model, prompt and score path must be an existing file")
+  axes = (cases, args.threads, affinity_masks, speculation_modes)
+  if any(len(axis) != len(set(axis)) for axis in axes):
+    parser.error("Cases, thread counts, affinity masks and speculation modes must be unique")
   args.out.mkdir(parents=True)
   out = args.out.resolve()
   cache = args.cache_root.resolve() if args.cache_root else out / "weights"
@@ -270,22 +282,25 @@ def main():
     model = model.resolve()
     print(f"Hashing {model.name}", flush=True)
     models.append((model, digest(model)))
+  if len({model_hash for _, model_hash in models}) != len(models):
+    parser.error("Use one path per distinct model SHA-256")
   digests = {path: digest(Path(path)) for path in {path for _, path in libraries if path}}
+  configurations = list(itertools.product(models, libraries, *axes))
   metadata = dict(
       system=platform.platform(), processor=platform.processor(),
       logical_cpus=os.cpu_count(), python=sys.version,
       api_version=api_version,
       prompt_sha256=digest(args.prompt_file) if args.prompt_file else None,
       score_sha256=digest(args.score_file) if args.score_file else None,
+      expected_runs=args.runs,
+      configurations=[configuration_settings(config, args.decode)
+                      for config in configurations],
       libraries=[
           dict(label=name, path=path, sha256=digests.get(path))
           for name, path in libraries
       ],
   )
   (out / "machine.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-  configurations = list(itertools.product(
-      models, libraries, cases, args.threads, affinity_masks, speculation_modes
-  ))
   order = random.Random(8700)
   for iteration in range(args.runs + 1):
     order.shuffle(configurations)
@@ -339,19 +354,19 @@ def main():
             f"affinity={affinity} speculation={speculation} "
             f"{row['last_decode_tokens_per_second']:.2f} decode tok/s", flush=True)
       if iteration:
-        key = (str(model), label, context, prefill, threads, affinity or 0, speculation)
-        samples.setdefault(key, []).append(row)
+        samples.setdefault(config, []).append(row)
 
-  summaries = [
-      dict(model=model, label=label, context=context, prefill=prefill, threads=threads,
-           affinity=affinity, speculation=speculation, runs=len(rows),
-           output_hashes=sorted({
-               row["output_sha256"] for row in rows if row["output_sha256"]
-           }),
-           metrics=summarize(rows))
-      for (model, label, context, prefill, threads, affinity, speculation), rows
-      in sorted(samples.items())
-  ]
+  summaries = []
+  for config, rows in samples.items():
+    outputs = [row for row in rows if row["output_sha256"]]
+    summaries.append(dict(
+        **configuration_settings(config, args.decode), runs=len(rows),
+        output_hashes=sorted({row["output_sha256"] for row in outputs}),
+        output_token_counts=sorted({row["last_decode_token_count"] for row in outputs}),
+        metrics=summarize(rows)))
+  summaries.sort(key=lambda row: (row["model"], row["label"], row["context"],
+                                  row["prefill"], row["threads"], row["affinity"],
+                                  row["speculation"]))
   (out / "summary.json").write_text(json.dumps(summaries, indent=2), encoding="utf-8")
   if failures:
     sys.exit(1)

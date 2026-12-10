@@ -66,11 +66,12 @@ if (-not $OutputRoot) {
     $OutputRoot = Join-Path (Split-Path -Parent $Model) 'coffeelake-ab'
 }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = (Resolve-Path -LiteralPath $OutputRoot).ProviderPath
 $out = Join-Path $OutputRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
 New-Item -ItemType Directory -Path $out | Out-Null
 Write-Output "Results go to $out"
 
-# 1. Two DLLs from the same tree.
+# 1. Build the DLLs from the same tree, or reuse existing DLLs.
 if ($BaseDll -or $CandidateDll) {
     if (-not ($BaseDll -and $CandidateDll)) {
         throw 'Pass both -BaseDll and -CandidateDll (and optionally -CombinedDll), or none.'

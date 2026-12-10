@@ -14,6 +14,8 @@ on:
       - "tools/benchmark_cpu_qc2w.cc"
       - "tools/benchmark_cpu_qc4w.cc"
       - "tools/check_qc2w_kernels.sh"
+      - "tools/benchmark_cpu.py"
+      - "tools/coffeelake_ab_report*.py"
       - ".github/workflows/coffeelake-qc2w-check.yml"
   pull_request:
     branches: ["main"]
@@ -24,6 +26,8 @@ on:
       - "tools/benchmark_cpu_qc2w.cc"
       - "tools/benchmark_cpu_qc4w.cc"
       - "tools/check_qc2w_kernels.sh"
+      - "tools/benchmark_cpu.py"
+      - "tools/coffeelake_ab_report*.py"
       - ".github/workflows/coffeelake-qc2w-check.yml"
   schedule:
     - cron: "0 9 * * 1"  # Mondays, to catch download or toolchain drift.
@@ -49,3 +53,6 @@ jobs:
 
       - name: Check the patched kernels
         run: tools/check_qc2w_kernels.sh "${RUNNER_TEMP}/qc2w"
+
+      - name: Check benchmark report validation
+        run: python3 -m unittest discover -s tools -p coffeelake_ab_report_test.py

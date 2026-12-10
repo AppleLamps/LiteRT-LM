@@ -39,7 +39,8 @@ if [[ "${1:-}" == "--bench" ]]; then
 fi
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="${1:-$(mktemp -d)}"
-mkdir -p "${work}"
+mkdir -p -- "${work}"
+work="$(cd -- "${work}" && pwd -P)"
 cc="${CC:-clang}"
 cxx="${CXX:-clang++}"
 
@@ -117,6 +118,10 @@ echo "Regenerating kernels from src/qs8-gemm/MRx8c8-avxvnni.c.in"
     fi
     checked=$((checked + 1))
   done < <(grep -E '^tools/xngen src/qs8-gemm/MRx8c8-avxvnni\.c\.in ' scripts/generate-qs8-gemm.sh)
+  if (( checked == 0 )); then
+    echo "No kernels were regenerated from the patched template." >&2
+    exit 1
+  fi
   echo "Template output matches ${checked} generated kernels"
 )
 

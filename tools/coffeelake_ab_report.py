@@ -32,85 +32,122 @@ DECODE = "last_decode_tokens_per_second"
 PREFILL = "last_prefill_tokens_per_second"
 
 
-def load(directory):
-  path = Path(directory) / "summary.json"
-  if not path.is_file():
-    raise SystemExit(f"{path} does not exist. Did the benchmark finish?")
-  return json.loads(path.read_text(encoding="utf-8"))
+def configuration_key(row):
+  return (row["model_sha256"], row["context"], row["prefill"], row["decode"],
+          row["threads"], row["affinity"], row["speculation"])
 
 
-def pair_up(rows, base, candidate):
-  pairs = {}
-  for row in rows:
-    if row["label"] not in (base, candidate):
-      continue
-    key = (Path(row["model"]).name, row["context"], row["prefill"],
-           row["threads"], row.get("affinity") or 0,
-           row.get("speculation") or "off")
-    pairs.setdefault(key, {})[row["label"]] = row
-  return dict(sorted(pairs.items()))
-
-
-def describe(key):
-  model, context, prefill, threads, affinity, speculation = key
-  text = f"{model} {context}/{prefill} {threads}t"
-  if affinity:
-    text += f" mask={affinity:#x}"
-  if speculation != "off":
-    text += f" speculation={speculation}"
+def describe(row):
+  model = Path(row["model"]).name
+  text = (f"{model} [{row['model_sha256'][:8]}] "
+          f"{row['context']}/{row['prefill']}/{row['decode']} {row['threads']}t")
+  if row["affinity"]:
+    text += f" mask={row['affinity']:#x}"
+  if row["speculation"] != "off":
+    text += f" speculation={row['speculation']}"
   return text
 
 
+def index_rows(rows, labels):
+  indexed = {label: {} for label in labels}
+  for row in rows:
+    label = row["label"]
+    if label not in indexed:
+      continue
+    key = configuration_key(row)
+    if key in indexed[label]:
+      raise ValueError(f"{label}: duplicate configuration for {describe(row)}")
+    indexed[label][key] = row
+  return indexed
+
+
+def load(directory, labels):
+  machine = json.loads((directory / "machine.json").read_text(encoding="utf-8"))
+  if "configurations" not in machine or "expected_runs" not in machine:
+    raise ValueError(f"{directory}: missing benchmark plan. Rerun with the updated driver.")
+  expected = index_rows(machine["configurations"], labels)
+  rows = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+  actual = index_rows(rows, labels)
+  runs = machine["expected_runs"]
+  if type(runs) is not int or runs < 1:
+    raise ValueError(f"{directory}: invalid planned run count {runs!r}")
+  base = labels[0]
+  for label in labels:
+    if not expected[label]:
+      raise ValueError(f"{directory}: no configurations planned for {label}")
+    if actual[label].keys() != expected[label].keys():
+      missing = sorted(expected[label].keys() - actual[label].keys())
+      if missing:
+        raise ValueError(f"{directory}: {label} is missing {describe(expected[label][missing[0]])}")
+      extra = min(actual[label].keys() - expected[label].keys())
+      raise ValueError(f"{directory}: {label} has an unplanned result for {describe(actual[label][extra])}")
+    if expected[label].keys() != expected[base].keys():
+      raise ValueError(f"{directory}: {label} and {base} have different planned workloads")
+    for row in actual[label].values():
+      if row["runs"] != runs:
+        raise ValueError(f"{directory}: {label} has {row['runs']} of {runs} runs for {describe(row)}")
+  return actual
+
+
+def pair_up(rows, base, candidate):
+  for key, row in sorted(rows[base].items()):
+    yield row, rows[candidate][key]
+
+
+def read_metric(row, metric):
+  values = row["metrics"].get(metric, {})
+  ordered = [values.get(stat, 0) for stat in ("min", "median", "max")]
+  if (not all(math.isfinite(value) and value > 0 for value in ordered)
+      or ordered != sorted(ordered)):
+    raise ValueError(f"{row['label']}: invalid {metric} for {describe(row)}")
+  return values
+
+
 def compare_metric(base_row, candidate_row, metric):
-  old = base_row["metrics"].get(metric)
-  new = candidate_row["metrics"].get(metric)
-  if not old or not new or old["median"] <= 0:
-    return None
+  old = read_metric(base_row, metric)
+  new = read_metric(candidate_row, metric)
   ratio = new["median"] / old["median"]
   overlap = new["min"] <= old["max"] and old["min"] <= new["max"]
   return ratio, overlap, old["median"], new["median"]
 
 
 def speed_report(rows, base, candidate):
-  lines, ratios, problems = [], [], []
-  for key, entry in pair_up(rows, base, candidate).items():
-    if len(entry) != 2:
-      problems.append(f"{describe(key)}: only {', '.join(entry)} ran")
-      continue
+  lines, ratios = [], []
+  for old_row, new_row in pair_up(rows, base, candidate):
     parts = []
     for metric, name in ((DECODE, "decode"), (PREFILL, "prefill")):
-      result = compare_metric(entry[base], entry[candidate], metric)
-      if result is None:
+      if (metric == PREFILL and metric not in old_row["metrics"]
+          and metric not in new_row["metrics"]):
         continue
-      ratio, overlap, old, new = result
+      ratio, overlap, old, new = compare_metric(old_row, new_row, metric)
       if metric == DECODE:
         ratios.append(ratio)
       note = " (within run-to-run spread)" if overlap else ""
       parts.append(f"{name} {old:.2f} -> {new:.2f} tok/s "
                    f"({(ratio - 1) * 100:+.1f}%){note}")
-    lines.append(f"{describe(key)}: " + "; ".join(parts))
+    lines.append(f"{describe(old_row)}: " + "; ".join(parts))
   if ratios:
     mean = math.exp(sum(map(math.log, ratios)) / len(ratios))
     lines.append(f"Decode geometric mean: {(mean - 1) * 100:+.1f}% "
                  f"for {candidate} over {base} across {len(ratios)} settings")
-  return lines, problems
+  return lines
 
 
 def quality_report(rows, base, candidate):
   lines, problems = [], []
-  for key, entry in pair_up(rows, base, candidate).items():
-    if len(entry) != 2:
-      problems.append(f"{describe(key)}: only {', '.join(entry)} ran")
-      continue
-    old = entry[base]["output_hashes"]
-    new = entry[candidate]["output_hashes"]
-    if not old or not new:
-      problems.append(f"{describe(key)}: no output hash was recorded")
-    elif old == new:
-      lines.append(f"{describe(key)}: greedy output identical")
+  for old, new in pair_up(rows, base, candidate):
+    settings = describe(old)
+    for row in (old, new):
+      hashes, counts = row["output_hashes"], row["output_token_counts"]
+      if len(hashes) != 1 or not hashes[0] or len(counts) != 1 or counts[0] < 1:
+        problems.append(f"{settings}: {row['label']} has missing or inconsistent greedy output")
+        break
     else:
-      problems.append(f"{describe(key)}: greedy output differs "
-                      f"({base} {old}, {candidate} {new})")
+      if (old["output_hashes"] == new["output_hashes"] and
+          old["output_token_counts"] == new["output_token_counts"]):
+        lines.append(f"{settings}: greedy output and token count match")
+      else:
+        problems.append(f"{settings}: greedy output or token count differs for {candidate}")
   return lines, problems
 
 
@@ -127,28 +164,30 @@ def main(argv=None):
   args = parser.parse_args(argv)
 
   candidates = args.candidate or ["qc2w"]
+  labels = [args.base, *candidates]
+  if len(set(labels)) != len(labels):
+    parser.error("Use distinct baseline and candidate labels")
   comparisons = [(args.base, name) for name in candidates]
   comparisons += list(zip(candidates, candidates[1:]))
-  speed_rows = load(args.speed)
   lines, problems = [], []
-  for old, new in comparisons:
-    if len(comparisons) > 1:
-      lines.append(f"== {new} against {old} ==")
-    section, section_problems = speed_report(speed_rows, old, new)
-    lines += section
-    problems += section_problems
-  if args.quality:
-    quality_rows = load(args.quality)
-    for name in candidates:
-      if len(candidates) > 1:
-        lines.append(f"== Greedy output of {name} against {args.base} ==")
-      quality_lines, quality_problems = quality_report(
-          quality_rows, args.base, name)
-      lines += quality_lines
-      problems += quality_problems
-  if not any(not line.startswith("==") for line in lines) and not problems:
-    problems.append(f"No results labelled {args.base} or "
-                    f"{', '.join(candidates)}")
+  try:
+    speed_rows = load(args.speed, labels)
+    for old, new in comparisons:
+      if len(comparisons) > 1:
+        lines.append(f"== {new} against {old} ==")
+      lines += speed_report(speed_rows, old, new)
+    if args.quality:
+      quality_rows = load(args.quality, labels)
+      for name in candidates:
+        if len(candidates) > 1:
+          lines.append(f"== Greedy output of {name} against {args.base} ==")
+        quality_lines, quality_problems = quality_report(
+            quality_rows, args.base, name)
+        lines += quality_lines
+        problems += quality_problems
+  except (KeyError, OSError, TypeError, ValueError) as error:
+    print(f"PROBLEM: {error}", file=sys.stderr)
+    return 1
   for line in lines:
     print(line)
   for problem in problems:

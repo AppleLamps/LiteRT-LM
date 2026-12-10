@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+# Copyright 2026 The ODML Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Check the Windows DLL builds and execute the four patched XNNPACK paths."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+REPO = Path(__file__).resolve().parent.parent
+KERNEL_SOURCE = re.compile(
+    r"(?:^|[/\\])((?:qd8-f32|qs8)-(?:qc2w-gemm-1x8c8-minmax-avx2-madd"
+    r"|qc4w-gemm-1x8c8-minmax-avx2-madd-prfm)[.]c)$")
+KERNELS = {
+    "qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c": "QC2W",
+    "qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c": "QC2W",
+    "qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c": "QC4W",
+    "qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c": "QC4W",
+}
+BUILDS = {
+    "base": (),
+    "qc2w": ("QC2W",),
+    "qc2w_qc4w": ("QC2W", "QC4W"),
+}
+DISPATCH_MARKERS = {"qd8_f32_qc2w", "qs8_qc2w", "qd8_f32_qc4w", "qs8_qc4w"}
+
+
+def run_bazel(command, *args, capture=False):
+  executable = shutil.which("bazelisk") or shutil.which("bazel")
+  if executable is None:
+    raise RuntimeError("Install Bazelisk before running the smoke test")
+  result = subprocess.run(
+      [executable, *command, "-c", "opt", "--config=windows_x86_64", *args],
+      cwd=REPO, check=True, text=True,
+      stdout=subprocess.PIPE if capture else None,
+  )
+  return result.stdout
+
+
+def check_compile_actions(enabled, graph):
+  seen = set()
+  for action in graph["actions"]:
+    args = list(action.get("arguments", []))
+    for params in action.get("paramFiles", []):
+      args.extend(params.get("arguments", []))
+    sources = {match[1] for arg in args
+               if (match := KERNEL_SOURCE.search(arg.strip('"')))}
+    if not sources:
+      continue
+    if len(sources) != 1:
+      raise RuntimeError(f"Expected one XNNPACK source in a compile action: {sources}")
+    source = sources.pop()
+    seen.add(source)
+    macro = KERNELS[source]
+    expected = {macro} if macro in enabled else set()
+    actual = {kind for kind in ("QC2W", "QC4W") if any(
+        arg.strip('"').removeprefix("/").removeprefix("-").split("=", 1)[0]
+        == f"DLITERT_LM_COFFEELAKE_{kind}" for arg in args)}
+    if actual != expected:
+      raise RuntimeError(f"{source}: expected {expected}, found {actual}")
+  if seen != KERNELS.keys():
+    raise RuntimeError(f"Bazel compile actions missing: {sorted(KERNELS.keys() - seen)}")
+
+
+def smoke_dlls(output):
+  libraries = []
+  filenames = "|".join(name.replace(".", "[.]") for name in KERNELS)
+  query = f'inputs("({filenames})$", mnemonic("CppCompile", deps(//c:litert-lm)))'
+  for label, enabled in BUILDS.items():
+    print(f"Checking {label} Windows DLL", flush=True)
+    configs = [f"--config=coffeelake_{kind.lower()}" for kind in enabled]
+    graph = run_bazel(("aquery",), *configs, "--output=jsonproto",
+                      "--include_param_files", query, capture=True)
+    check_compile_actions(enabled, json.loads(graph))
+    run_bazel(("build",), *configs, "//c:litert-lm")
+    target = output / f"{label}.dll"
+    shutil.copyfile(REPO / "bazel-bin/c/litert-lm.dll", target)
+    libraries.extend(("--library", f"{label}={target}"))
+
+  subprocess.run([
+      sys.executable, str(REPO / "tools/benchmark_cpu.py"),
+      "--model", str(REPO / "runtime/testdata/test_lm.litertlm"),
+      *libraries, "--threads", "2", "--case", "128:4", "--decode", "4",
+      "--runs", "1", "--no-cache", "--out", str(output / "decode"),
+  ], cwd=REPO, check=True)
+
+
+def smoke_dispatch():
+  # The hosted CPU can support newer ISAs than Coffee Lake. Disable the
+  # higher-priority XNNPACK paths only in this dispatch test.
+  newer_arches = ("avx512amx", "avx512vnnigfni", "avx512vnni", "avx512skx",
+                  "avx256skx", "avx256vnni", "avxvnni")
+  output = run_bazel(
+      ("test",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
+      *(f"--define=xnn_enable_{arch}=false" for arch in newer_arches),
+      "--per_file_copt=qc[24]w-gemm-1x8c8-minmax-avx2-madd(-prfm)?[.]c$"
+      "@-DLITERT_LM_COFFEELAKE_TRACE", "--test_output=all",
+      "--nocache_test_results", "--test_filter=CoffeeLakeDispatch.*",
+      "@XNNPACK//test/operators:fully_connected_nc_test", capture=True,
+  )
+  print(output, flush=True)
+  actual = set(re.findall(r"coffeelake-dispatch: (\w+)", output))
+  if actual != DISPATCH_MARKERS:
+    raise RuntimeError(f"Expected all four XNNPACK dispatches, observed {sorted(actual)}")
+
+
+def main():
+  if os.name != "nt":
+    raise SystemExit("The DLL smoke test requires Windows x64")
+  # Keep Bazel and DLL paths short on Windows. Preserve the per-worker logs in
+  # the GitHub runner's temporary directory when the test fails.
+  output = Path(tempfile.mkdtemp(prefix="litert-smoke-"))
+  print(f"DLL smoke logs: {output}", flush=True)
+  try:
+    smoke_dlls(output)
+    smoke_dispatch()
+  except subprocess.CalledProcessError as error:
+    if error.stdout:
+      print(error.stdout, file=sys.stderr)
+    raise
+
+
+if __name__ == "__main__":
+  main()

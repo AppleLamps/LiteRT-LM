@@ -214,7 +214,7 @@ Pass the Bazel external repository paths from a configured build of this
 branch. The probe uses native LLVM-MinGW and prints CSV after its correctness
 check.
 
-On Linux or macOS with clang, `tools/check_qc2w_kernels.sh` fetches the pinned
+On Linux with AVX2 and clang, `tools/check_qc2w_kernels.sh` fetches the pinned
 XNNPACK archive, applies the `WORKSPACE` patch list, checks that every
 generated `MRx8c8-avxvnni` kernel matches the patched template, and runs the
 bitwise comparison for the two INT2 and two INT4 kernels. Add `--bench` to print the timing CSV as well. The
@@ -236,9 +236,15 @@ each DLL, and prints with `tools/coffeelake_ab_report.py` the decode change
 per thread count for each flagged build against the plain one, and for the
 INT4 flag on its own (the third build against the second). A change marked as
 within run-to-run spread has overlapping minimum and maximum ranges. The
-script exits nonzero if any build generates different text from the plain
-one. Pass `-BaseDll`, `-CandidateDll` and optionally `-CombinedDll` to
-re-measure existing DLLs without rebuilding.
+script exits nonzero if a planned run is missing, a decode rate is invalid, or
+the greedy output hashes or token counts differ. It pairs configurations by
+model SHA-256 and reads the expected runs from `machine.json`. Rerun benchmarks
+from older summaries that do not include the plan. Pass `-BaseDll`,
+`-CandidateDll` and optionally `-CombinedDll` to re-measure existing DLLs.
+
+The `Coffee Lake Windows smoke test` workflow checks all three Bazel compile
+configurations, runs a CPU decode with each DLL, and verifies all four
+patched AVX2 paths with XNNPACK's fully connected operators in a trace build.
 
 ### AVX2 INT4 experiment
 

@@ -1,0 +1,198 @@
+diff --git a/src/qs8-gemm/MRx8c8-avxvnni.c.in b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+--- a/src/qs8-gemm/MRx8c8-avxvnni.c.in
++++ b/src/qs8-gemm/MRx8c8-avxvnni.c.in
+@@ -8,6 +8,10 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++$if MR == 1 and AVX == 2 and VARIANT == "MADD" and ((DATATYPE in ["QC2_F32", "QS8_QC2"] and not PREFETCH) or (DATATYPE in ["QC4_F32", "QS8_QC4"] and PREFETCH)):
++  #if defined(LITERT_LM_COFFEELAKE_TRACE)
++    #include <stdio.h>
++  #endif
+ 
+ #include <immintrin.h>
+ 
+@@ -267,6 +271,9 @@
+ 
+         $if DATATYPE in ["QC2_F32", "QS8_QC2"] and MR == 1 and AVX == 2 and VARIANT == "MADD":
+           #if defined(LITERT_LM_COFFEELAKE_QC2W)
++            #if defined(LITERT_LM_COFFEELAKE_TRACE)
++            fputs("coffeelake-dispatch: ${DATATYPE_SPEC}\\n", stderr);
++            #endif
+             // An INT2 weight times an 8-bit activation is in [-510, 381]
+             // for either operand layout. Eight products fit in int16_t.
+             $if DATATYPE == "QS8_QC2":
+@@ -331,6 +338,9 @@
+           const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
+           const __m256i vone = _mm256_set1_epi16(1);
+           while (k >= 32 * sizeof(int8_t)) {
++            #if defined(LITERT_LM_COFFEELAKE_TRACE)
++            fputs("coffeelake-dispatch: ${DATATYPE_SPEC}\\n", stderr);
++            #endif
+             $for I in range(4):
+               $if DATATYPE == "QS8_QC4":
+                 const __m256i va0x${I} = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + ${I * 8})), vsign_mask);
+diff --git a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c b/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+--- a/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
++++ b/src/qd8-f32-qc2w-gemm/gen/qd8-f32-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+@@ -11,6 +11,9 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#if defined(LITERT_LM_COFFEELAKE_TRACE)
++  #include <stdio.h>
++#endif
+ 
+ #include <immintrin.h>
+ 
+@@ -99,6 +102,9 @@
+       const __m256i vb89ABCDEFxCDEF = _mm256_and_si256(vbs89ABCDEFxCDEF, vmask);
+ 
+       #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        #if defined(LITERT_LM_COFFEELAKE_TRACE)
++        fputs("coffeelake-dispatch: qd8_f32_qc2w\n", stderr);
++        #endif
+         // An INT2 weight times an 8-bit activation is in [-510, 381]
+         // for either operand layout. Eight products fit in int16_t.
+         const __m256i vpartial0123_0 =
+diff --git a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c b/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+--- a/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
++++ b/src/qs8-qc2w-gemm/gen/qs8-qc2w-gemm-1x8c8-minmax-avx2-madd.c
+@@ -11,6 +11,9 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#if defined(LITERT_LM_COFFEELAKE_TRACE)
++  #include <stdio.h>
++#endif
+ 
+ #include <immintrin.h>
+ 
+@@ -93,6 +96,9 @@
+       __m256i vb89ABCDEFxCDEF = _mm256_and_si256(vbs89ABCDEFxCDEF, vmask);
+ 
+       #if defined(LITERT_LM_COFFEELAKE_QC2W)
++        #if defined(LITERT_LM_COFFEELAKE_TRACE)
++        fputs("coffeelake-dispatch: qs8_qc2w\n", stderr);
++        #endif
+         // An INT2 weight times an 8-bit activation is in [-510, 381]
+         // for either operand layout. Eight products fit in int16_t.
+         const __m256i vweight_zero_point = _mm256_set1_epi8(2);
+diff --git a/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c b/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+--- a/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
++++ b/src/qd8-f32-qc4w-gemm/gen/qd8-f32-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+@@ -11,6 +11,9 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#if defined(LITERT_LM_COFFEELAKE_TRACE)
++  #include <stdio.h>
++#endif
+ 
+ #include <immintrin.h>
+ 
+@@ -72,6 +75,9 @@
+         const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
+         const __m256i vone = _mm256_set1_epi16(1);
+         while (k >= 32 * sizeof(int8_t)) {
++          #if defined(LITERT_LM_COFFEELAKE_TRACE)
++          fputs("coffeelake-dispatch: qd8_f32_qc4w\n", stderr);
++          #endif
+           const __m256i va0x0 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 0));
+           const __m256i va0x1 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8));
+           const __m256i va0x2 = _mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16));
+diff --git a/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c b/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+--- a/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
++++ b/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c
+@@ -11,6 +11,9 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#if defined(LITERT_LM_COFFEELAKE_TRACE)
++  #include <stdio.h>
++#endif
+ 
+ #include <immintrin.h>
+ 
+@@ -71,6 +74,9 @@
+         const __m256i vkernel_zero_point = _mm256_set1_epi8(8);
+         const __m256i vone = _mm256_set1_epi16(1);
+         while (k >= 32 * sizeof(int8_t)) {
++          #if defined(LITERT_LM_COFFEELAKE_TRACE)
++          fputs("coffeelake-dispatch: qs8_qc4w\n", stderr);
++          #endif
+           const __m256i va0x0 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 0)), vsign_mask);
+           const __m256i va0x1 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 8)), vsign_mask);
+           const __m256i va0x2 = _mm256_xor_si256(_mm256_set1_epi64x((int64_t) unaligned_load_u64(a0 + 16)), vsign_mask);
+diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connected-nc.cc
+--- a/test/operators/fully-connected-nc.cc
++++ b/test/operators/fully-connected-nc.cc
+@@ -23,6 +23,68 @@
+ #include "src/xnnpack/isa-checks.h"
+ #include "src/xnnpack/math.h"
+ #include "test/operators/fully-connected-operator-tester.h"
++
++TEST(CoffeeLakeDispatch, Qs8Qc2w) {
++  FullyConnectedOperatorTester()
++      .batch_size(1)
++      .input_channels(64)
++      .output_channels(9)
++      .kernel_zero_point(0)
++      .TestQS8QC2W();
++}
++
++TEST(CoffeeLakeDispatch, Qd8F32Qc2w) {
++  FullyConnectedOperatorTester()
++      .batch_size(1)
++      .input_channels(64)
++      .output_channels(9)
++      .kernel_zero_point(0)
++      .TestQD8F32QC2W();
++}
++
++TEST(CoffeeLakeDispatch, Qs8Qc4w) {
++  FullyConnectedOperatorTester()
++      .batch_size(1)
++      .input_channels(64)
++      .output_channels(9)
++      .kernel_zero_point(8)
++      .TestQS8QC4W();
++}
++
++TEST(CoffeeLakeDispatch, Qdu8F32Qc4w) {
++  constexpr size_t kInputChannels = 64;
++  constexpr size_t kOutputChannels = 9;
++  std::array<uint8_t, kInputChannels + XNN_EXTRA_BYTES> input;
++  input.fill(129);
++  std::array<uint8_t, kInputChannels * kOutputChannels / 2> weights;
++  weights.fill(0x99);  // Both signed weights equal 1 after zero point 8.
++  std::array<float, kOutputChannels> scales;
++  scales.fill(0.5f);
++  std::array<xnn_quantization_params, 1 + XNN_EXTRA_QUANTIZATION_PARAMS> quantization;
++  quantization.fill({128, 0.25f});
++  std::array<float, kOutputChannels> output{};
++
++  ASSERT_EQ(xnn_status_success, xnn_initialize(nullptr));
++  xnn_operator_t op = nullptr;
++  const float infinity = std::numeric_limits<float>::infinity();
++  ASSERT_EQ(xnn_status_success, xnn_create_fully_connected_nc_qdu8_f32_qc4w(
++      kInputChannels, kOutputChannels, kInputChannels, kOutputChannels, 8,
++      scales.data(), weights.data(), nullptr, -infinity, infinity, 0, nullptr,
++      &op));
++  std::unique_ptr<xnn_operator, decltype(&xnn_delete_operator)> owned_op(
++      op, xnn_delete_operator);
++
++  size_t workspace_size = 0;
++  ASSERT_EQ(xnn_status_success, xnn_reshape_fully_connected_nc_qdu8_f32_qc4w(
++      op, 1, &workspace_size, nullptr));
++  xnnpack::Buffer<uint8_t, XNN_ALLOCATION_ALIGNMENT> workspace(workspace_size);
++  ASSERT_EQ(xnn_status_success, xnn_setup_fully_connected_nc_qdu8_f32_qc4w(
++      op, input.data(), output.data(), workspace.data(), quantization.data()));
++  ASSERT_EQ(xnn_status_success, xnn_run_operator(op, nullptr));
++  for (float value : output) {
++    EXPECT_FLOAT_EQ(value, 8.0f);
++  }
++}
+ 
+ TEST(FULLY_CONNECTED_NC_QS8, unit_batch) {
+   FullyConnectedOperatorTester()

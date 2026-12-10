@@ -1,0 +1,65 @@
+name: Coffee Lake Windows smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.bazel*'
+      - WORKSPACE
+      - 'c/**'
+      - 'runtime/framework/resource_management/**'
+      - 'third_party/xnnpack/**'
+      - 'tools/*coffeelake*'
+      - 'tools/benchmark_cpu.py'
+      - '.github/workflows/coffeelake-windows-smoke.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.bazel*'
+      - WORKSPACE
+      - 'c/**'
+      - 'runtime/framework/resource_management/**'
+      - 'third_party/xnnpack/**'
+      - 'tools/*coffeelake*'
+      - 'tools/benchmark_cpu.py'
+      - '.github/workflows/coffeelake-windows-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Bazel, DLL decode and AVX2 dispatch
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      BAZEL_SH: C:\Program Files\Git\bin\bash.exe
+      ANDROID_NDK_HOME: ''
+      ANDROID_NDK_ROOT: ''
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - name: Install smoke-test dependencies
+        run: |
+          if (-not (Get-Command bazelisk -ErrorAction SilentlyContinue)) {
+            choco install bazelisk -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python -m pip install litert-lm-api==0.20.1
+      - name: Check the three DLL builds and four AVX2 dispatch paths
+        run: python tools/coffeelake_windows_smoke.py
+      - name: Test callback cancellation during session release
+        run: >-
+          bazelisk test --config=windows_x86_64 --test_output=errors
+          '--test_filter=*CancelFromDecodeCallbackThenRelease*DoesNotDeadlock*'
+          //runtime/framework/resource_management:execution_manager_test
