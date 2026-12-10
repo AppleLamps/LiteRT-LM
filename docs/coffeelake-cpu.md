@@ -17,8 +17,10 @@ whose source is `e88157cd09316fbc8d55956c9e46a05c61c31f42`.
 Use Git with LFS, Bazelisk and the Visual Studio 2022 C++ toolchain with a
 Windows SDK. Set `BAZEL_VC` to the Visual Studio `VC` directory if Bazel
 cannot discover it. Set `BAZEL_SH` to Git for Windows' `usr/bin/bash.exe` for
-Bazel's generation rules. Use a short path on a drive with room for several gigabytes
-of dependencies and build outputs. A slow Bazel download can be supplied through
+Bazel's generation rules. Put the Git shell directory first on `PATH` so
+TensorFlow's repository rules resolve the same `bash`. Use a short path on a
+drive with room for several gigabytes of dependencies and build outputs.
+A slow Bazel download can be supplied through
 `--distdir` using the exact archive and checksum from `WORKSPACE`.
 [Upstream Windows build instructions](getting-started/build-and-run.md)
 
@@ -156,7 +158,7 @@ Gemma 4 E2B IT, 1,024-token capacity, 256 synthetic prompt tokens and 48 decode
 tokens. Each row contains three measured repetitions after warmup. Throughput
 is tokens/s. Latencies are in seconds.
 
-| Threads | Prefill median [min, max] | Decode median [min, max] | First token | Request | Load | Busy logical cores |
+| Threads | Prefill median [min, max] | Decode median [min, max] | Estimated first token | Request | Load | Busy logical cores |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 90.67 [82.04, 93.42] | 12.01 [11.55, 12.44] | 2.90 | 6.90 | 0.73 | 0.95 |
 | 2 | 168.61 [167.97, 169.99] | 19.52 [17.84, 19.85] | 1.57 | 3.97 | 0.42 | 1.90 |
@@ -231,10 +233,13 @@ It builds `//c:litert-lm` from this checkout three times: plain, with
 `--config=coffeelake_qc2w`, and with `--config=coffeelake_qc2w
 --config=coffeelake_qc4w`, so the DLLs differ only in the kernel flags. It
 then runs `tools/benchmark_cpu.py` at two, four and six threads with five
-interleaved repetitions, runs a 64-token greedy decode on a fixed prompt with
-each DLL, and prints with `tools/coffeelake_ab_report.py` the decode change
-per thread count for each flagged build against the plain one, and for the
-INT4 flag on its own (the third build against the second). A change marked as
+interleaved repetitions. It measures fixed-count decode and streams greedy
+replies with 32- and 128-token caps on the same fixed prompt. The report
+compares each flagged build with the plain DLL, and isolates INT4 by comparing
+the third and second builds. The streaming rows report request time and time
+from the start of prefill to arrival of the first nonempty text chunk. The
+native benchmark's `time_to_first_token_in_second` field is an estimate based
+on phase timings. A change marked as
 within run-to-run spread has overlapping minimum and maximum ranges. The
 script exits nonzero if a planned run is missing, a decode rate is invalid, or
 the greedy output hashes or token counts differ. It pairs configurations by
@@ -245,6 +250,8 @@ from older summaries that do not include the plan. Pass `-BaseDll`,
 The `Coffee Lake Windows smoke test` workflow checks all three Bazel compile
 configurations, runs a CPU decode with each DLL, and verifies all four
 patched AVX2 paths with XNNPACK's fully connected operators in a trace build.
+Its `coffeelake-windows-dlls` artifact contains the three tested DLLs and
+the decode records. Use the DLLs from a single run for the local A/B.
 
 ### AVX2 INT4 experiment
 

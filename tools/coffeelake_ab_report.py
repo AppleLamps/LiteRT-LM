@@ -30,6 +30,8 @@ import sys
 
 DECODE = "last_decode_tokens_per_second"
 PREFILL = "last_prefill_tokens_per_second"
+FIRST_TEXT = "time_to_first_text_s"
+REQUEST = "generation_s"
 
 
 def configuration_key(row):
@@ -86,6 +88,9 @@ def load(directory, labels):
     for row in actual[label].values():
       if row["runs"] != runs:
         raise ValueError(f"{directory}: {label} has {row['runs']} of {runs} runs for {describe(row)}")
+      if machine.get("stream"):
+        read_metric(row, FIRST_TEXT)
+        read_metric(row, REQUEST)
   return actual
 
 
@@ -115,15 +120,17 @@ def speed_report(rows, base, candidate):
   lines, ratios = [], []
   for old_row, new_row in pair_up(rows, base, candidate):
     parts = []
-    for metric, name in ((DECODE, "decode"), (PREFILL, "prefill")):
-      if (metric == PREFILL and metric not in old_row["metrics"]
+    for metric, name, unit in (
+        (DECODE, "decode", "tok/s"), (PREFILL, "prefill", "tok/s"),
+        (FIRST_TEXT, "first text", "s"), (REQUEST, "request", "s")):
+      if (metric != DECODE and metric not in old_row["metrics"]
           and metric not in new_row["metrics"]):
         continue
       ratio, overlap, old, new = compare_metric(old_row, new_row, metric)
       if metric == DECODE:
         ratios.append(ratio)
       note = " (within run-to-run spread)" if overlap else ""
-      parts.append(f"{name} {old:.2f} -> {new:.2f} tok/s "
+      parts.append(f"{name} {old:.2f} -> {new:.2f} {unit} "
                    f"({(ratio - 1) * 100:+.1f}%){note}")
     lines.append(f"{describe(old_row)}: " + "; ".join(parts))
   if ratios:
@@ -145,7 +152,8 @@ def quality_report(rows, base, candidate):
     else:
       if (old["output_hashes"] == new["output_hashes"] and
           old["output_token_counts"] == new["output_token_counts"]):
-        lines.append(f"{settings}: greedy output and token count match")
+        lines.append(f"{settings}: greedy output and token count match "
+                     f"({old['output_token_counts'][0]} tokens)")
       else:
         problems.append(f"{settings}: greedy output or token count differs for {candidate}")
   return lines, problems
@@ -180,7 +188,8 @@ def main(argv=None):
       quality_rows = load(args.quality, labels)
       for name in candidates:
         if len(candidates) > 1:
-          lines.append(f"== Greedy output of {name} against {args.base} ==")
+          lines.append(f"== Greedy requests for {name} against {args.base} ==")
+        lines += speed_report(quality_rows, args.base, name)
         quality_lines, quality_problems = quality_report(
             quality_rows, args.base, name)
         lines += quality_lines
