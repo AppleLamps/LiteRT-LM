@@ -40,12 +40,13 @@ class ReportTest(unittest.TestCase):
     self.write_results("speed", self.rows)
     self.write_results("quality", self.rows)
 
-  def write_results(self, name, rows, planned=None):
+  def write_results(self, name, rows, planned=None, stream=False):
     directory = Path(self.tmp) / name
     directory.mkdir(exist_ok=True)
     (directory / "machine.json").write_text(json.dumps({
         "expected_runs": 2,
         "configurations": self.rows if planned is None else planned,
+        "stream": stream,
     }), encoding="utf-8")
     (directory / "summary.json").write_text(json.dumps(rows), encoding="utf-8")
 
@@ -88,6 +89,20 @@ class ReportTest(unittest.TestCase):
   def test_rejects_empty_quality(self):
     self.write_results("quality", [])
     self.assert_failure("base is missing")
+
+  def test_stream_reports_require_measured_latencies(self):
+    self.write_results("quality", self.rows, stream=True)
+    self.assert_failure(f"invalid {report.FIRST_TEXT}")
+    rows = [dict(row, metrics={
+        **row["metrics"],
+        report.FIRST_TEXT: dict(min=0.5, median=0.6, max=0.7),
+        report.REQUEST: dict(min=1.1, median=1.2, max=1.3),
+    }) for row in self.rows]
+    self.write_results("quality", rows, stream=True)
+    status, output = self.run_report()
+    self.assertEqual(status, 0, output)
+    self.assertIn("first text 0.60 -> 0.60 s", output)
+    self.assertIn("request 1.20 -> 1.20 s", output)
 
   def test_rejects_missing_zero_or_nonfinite_decode_rate(self):
     for metrics in ({}, {report.DECODE: dict(min=0, median=0, max=0)},

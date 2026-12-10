@@ -8,6 +8,7 @@ on:
       - WORKSPACE
       - 'c/**'
       - 'runtime/framework/resource_management/**'
+      - 'third_party/tensorflow/**'
       - 'third_party/xnnpack/**'
       - 'tools/*coffeelake*'
       - 'tools/benchmark_cpu.py'
@@ -19,11 +20,17 @@ on:
       - WORKSPACE
       - 'c/**'
       - 'runtime/framework/resource_management/**'
+      - 'third_party/tensorflow/**'
       - 'third_party/xnnpack/**'
       - 'tools/*coffeelake*'
       - 'tools/benchmark_cpu.py'
       - '.github/workflows/coffeelake-windows-smoke.yml'
   workflow_dispatch:
+    inputs:
+      dispatch_only:
+        description: Run only the XNNPACK AVX2 dispatch check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +45,9 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     env:
-      BAZEL_SH: C:\Program Files\Git\bin\bash.exe
+      # Rust generates object paths that exceed the MSVC linker limit in the default output tree.
+      BAZEL_OUTPUT_BASE: C:/b
+      BAZEL_SH: C:\Program Files\Git\usr\bin\bash.exe
       ANDROID_NDK_HOME: ''
       ANDROID_NDK_ROOT: ''
     steps:
@@ -50,16 +59,42 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install smoke-test dependencies
+        id: dependencies
         run: |
+          $gitTools = Split-Path -Parent $env:BAZEL_SH
+          if (-not (Test-Path -LiteralPath $env:BAZEL_SH -PathType Leaf)) {
+            throw "Git for Windows Bash was not found at $env:BAZEL_SH"
+          }
+          # TensorFlow repository rules resolve a bare bash command through PATH.
+          $gitTools >> $env:GITHUB_PATH
           if (-not (Get-Command bazelisk.exe -ErrorAction SilentlyContinue)) {
             choco install bazelisk -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           python -m pip install litert-lm-api==0.20.1
-      - name: Check the three DLL builds and four AVX2 dispatch paths
-        run: python tools/coffeelake_windows_smoke.py
+      - name: Check and decode the three DLL builds
+        id: smoke
+        if: ${{ !inputs.dispatch_only }}
+        run: |
+          if ((Get-Command bash.exe).Source -ne $env:BAZEL_SH) {
+            throw 'Bazel repository rules must find Git for Windows Bash first'
+          }
+          python tools/coffeelake_windows_smoke.py --check dlls --output "$env:RUNNER_TEMP/coffeelake-smoke"
+      - name: Save Windows DLLs and decode records
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874 # v4.4.0
+        with:
+          name: coffeelake-windows-dlls
+          path: |
+            ${{ runner.temp }}/coffeelake-smoke/*.dll
+            ${{ runner.temp }}/coffeelake-smoke/decode
+          if-no-files-found: ${{ steps.smoke.outcome == 'success' && 'error' || 'ignore' }}
+      - name: Check the four AVX2 dispatch paths
+        run: python tools/coffeelake_windows_smoke.py --check dispatch
       - name: Test callback cancellation during session release
+        if: ${{ !cancelled() && !inputs.dispatch_only && steps.dependencies.outcome == 'success' }}
         run: >-
-          bazelisk.exe test --config=windows_x86_64 --test_output=errors
+          bazelisk.exe --output_base="$env:BAZEL_OUTPUT_BASE" test -c opt --config=windows_x86_64 --test_output=all
+          --nocache_test_results
           '--test_filter=*CancelFromDecodeCallbackThenRelease*DoesNotDeadlock*'
           //runtime/framework/resource_management:execution_manager_test

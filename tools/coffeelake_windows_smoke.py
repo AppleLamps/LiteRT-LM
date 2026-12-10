@@ -15,6 +15,7 @@
 
 """Check the Windows DLL builds and execute the four patched XNNPACK paths."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -40,7 +41,12 @@ BUILDS = {
     "qc2w": ("QC2W",),
     "qc2w_qc4w": ("QC2W", "QC4W"),
 }
-DISPATCH_MARKERS = {"qd8_f32_qc2w", "qs8_qc2w", "qd8_f32_qc4w", "qs8_qc4w"}
+DISPATCH_TESTS = {
+    "Qs8Qc2w": "qs8_qc2w",
+    "Qd8F32Qc2w": "qd8_f32_qc2w",
+    "Qs8Qc4w": "qs8_qc4w",
+    "Qdu8F32Qc4w": "qd8_f32_qc4w",
+}
 
 
 def run_bazel(command, *args, capture=False):
@@ -48,8 +54,10 @@ def run_bazel(command, *args, capture=False):
   executable = shutil.which("bazelisk.exe") or shutil.which("bazel.exe")
   if executable is None:
     raise RuntimeError("Install the native Bazelisk executable before running the smoke test")
+  output_base = os.environ.get("BAZEL_OUTPUT_BASE")
+  startup = [f"--output_base={output_base}"] if output_base else []
   result = subprocess.run(
-      [executable, *command, "-c", "opt", "--config=windows_x86_64", *args],
+      [executable, *startup, *command, "-c", "opt", "--config=windows_x86_64", *args],
       cwd=REPO, check=True, text=True,
       stdout=subprocess.PIPE if capture else None,
   )
@@ -58,10 +66,16 @@ def run_bazel(command, *args, capture=False):
 
 def check_compile_actions(enabled, graph):
   seen = set()
-  for action in graph["actions"]:
-    args = list(action.get("arguments", []))
-    for params in action.get("paramFiles", []):
-      args.extend(params.get("arguments", []))
+  for action in graph.get("actions", []):
+    args = []
+    for argument in action.get("arguments", []):
+      argument = argument.strip('"')
+      if argument.startswith("@"):
+        # MSVC compile actions hold their arguments in an on-disk response file.
+        # Bazel 7.6 does not include this file's contents in the aquery graph.
+        args.extend((REPO / argument[1:]).read_text(encoding="utf-8").splitlines())
+      else:
+        args.append(argument)
     sources = {match[1] for arg in args
                if (match := KERNEL_SOURCE.search(arg.strip('"')))}
     if not sources:
@@ -84,14 +98,15 @@ def check_compile_actions(enabled, graph):
 def smoke_dlls(output):
   libraries = []
   filenames = "|".join(name.replace(".", "[.]") for name in KERNELS)
-  query = f'inputs("({filenames})$", mnemonic("CppCompile", deps(//c:litert-lm)))'
+  # aquery matches the entire execution path, including the external repo.
+  query = f'inputs(".*({filenames})$", mnemonic("CppCompile", deps(//c:litert-lm)))'
   for label, enabled in BUILDS.items():
     print(f"Checking {label} Windows DLL", flush=True)
     configs = [f"--config=coffeelake_{kind.lower()}" for kind in enabled]
-    graph = run_bazel(("aquery",), *configs, "--output=jsonproto",
-                      "--include_param_files", query, capture=True)
+    graph = run_bazel(("aquery",), *configs, "--output=jsonproto", query, capture=True)
+    run_bazel(("build",), *configs, "--materialize_param_files", "//c:litert-lm")
     check_compile_actions(enabled, json.loads(graph))
-    run_bazel(("build",), *configs, "//c:litert-lm")
+    print(f"{label}: expected defines verified for all four sources", flush=True)
     target = output / f"{label}.dll"
     shutil.copyfile(REPO / "bazel-bin/c/litert-lm.dll", target)
     libraries.extend(("--library", f"{label}={target}"))
@@ -106,30 +121,48 @@ def smoke_dlls(output):
 
 def smoke_dispatch():
   # The test fixture limits XNNPACK to the runner's detected AVX2-era ISAs.
-  output = run_bazel(
-      ("test",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
+  run_bazel(
+      ("build",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
       "--per_file_copt=(fully-connected-nc[.]cc|"
       "qc[24]w-gemm-1x8c8-minmax-avx2-madd(-prfm)?[.]c)$"
-      "@-DLITERT_LM_COFFEELAKE_TRACE", "--test_output=all",
-      "--nocache_test_results", "--test_filter=CoffeeLakeDispatch.*",
-      "@XNNPACK//test/operators:fully_connected_nc_test", capture=True,
+      "@-DLITERT_LM_COFFEELAKE_TRACE",
+      "@XNNPACK//test/operators:fully_connected_nc_test",
   )
-  print(output, flush=True)
-  actual = set(re.findall(r"coffeelake-dispatch: (\w+)", output))
-  if actual != DISPATCH_MARKERS:
-    raise RuntimeError(f"Expected all four XNNPACK dispatches, observed {sorted(actual)}")
+  # The Bazel Windows test log ended mid-suite while reporting a pass. Capture
+  # the process output and exit status directly, then check each test and trace.
+  test = REPO / "bazel-bin/external/XNNPACK/test/operators/fully_connected_nc_test.exe"
+  result = subprocess.run(
+      [test, "--gtest_filter=CoffeeLakeDispatch.*"], cwd=REPO, text=True,
+      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+  )
+  print(result.stdout, flush=True)
+  if result.returncode:
+    raise RuntimeError(f"XNNPACK dispatch test exited with 0x{result.returncode:08X}")
+  passed = set(re.findall(r"^\[ +OK +\] CoffeeLakeDispatch\.(\w+)",
+                          result.stdout, re.MULTILINE))
+  traced = set(re.findall(r"coffeelake-dispatch: (\w+)", result.stdout))
+  missing = {test for test, marker in DISPATCH_TESTS.items()
+             if test not in passed or marker not in traced}
+  if missing:
+    raise RuntimeError(f"Missing a pass or trace for {sorted(missing)}")
 
 
 def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--output", type=Path, help="Directory for DLLs and decode logs")
+  parser.add_argument("--check", choices=("all", "dlls", "dispatch"), default="all")
+  args = parser.parse_args()
   if os.name != "nt":
     raise SystemExit("The DLL smoke test requires Windows x64")
-  # Keep Bazel and DLL paths short on Windows. Preserve the per-worker logs in
-  # the GitHub runner's temporary directory when the test fails.
-  output = Path(tempfile.mkdtemp(prefix="litert-smoke-"))
-  print(f"DLL smoke logs: {output}", flush=True)
   try:
-    smoke_dlls(output)
-    smoke_dispatch()
+    if args.check in ("all", "dlls"):
+      # Keep Bazel and DLL paths short on Windows.
+      output = args.output or Path(tempfile.mkdtemp(prefix="litert-smoke-"))
+      output.mkdir(parents=True, exist_ok=True)
+      print(f"DLL smoke logs: {output}", flush=True)
+      smoke_dlls(output)
+    if args.check in ("all", "dispatch"):
+      smoke_dispatch()
   except subprocess.CalledProcessError as error:
     if error.stdout:
       print(error.stdout, file=sys.stderr)

@@ -261,7 +261,10 @@ http_archive(
 # TensorFlow
 http_archive(
     name = "org_tensorflow",
-    patches = ["@//third_party/tensorflow:tensorflow.patch"],
+    patches = [
+        "@//third_party/tensorflow:tensorflow.patch",
+        "@//third_party/tensorflow:rules_android_workspace.patch",
+    ],
     sha256 = TENSORFLOW_SHA256,
     strip_prefix = "tensorflow-" + TENSORFLOW_REF,
     url = "https://github.com/tensorflow/tensorflow/archive/" + TENSORFLOW_REF + ".tar.gz",

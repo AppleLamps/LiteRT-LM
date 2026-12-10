@@ -21,10 +21,8 @@ Builds //c:litert-lm three times from this checkout: plain, with
 --config=coffeelake_qc2w (the INT2 kernels), and with both
 --config=coffeelake_qc2w and --config=coffeelake_qc4w (the INT2 and INT4
 kernels), so the only differences between the DLLs are those flags. Then runs
-tools/benchmark_cpu.py on all three with interleaved trials, runs a greedy
-fixed-prompt check, and prints the decode change per thread count for each
-build against the plain one and for the INT4 flag on its own, and whether the
-generated text matched.
+interleaved fixed-count and greedy streaming trials. The report compares
+throughput, request latency, time to first streamed text, and greedy outputs.
 
 Needs Bazelisk, the Visual Studio C++ toolchain (see docs/coffeelake-cpu.md)
 and Python 3.11 or newer. The first run creates a virtual environment with
@@ -46,6 +44,7 @@ param(
     [int[]]$Threads = @(2, 4, 6),
     [int]$Runs = 5,
     [int]$Decode = 128,
+    [int]$ShortDecode = 0,
     [string]$Python = 'python',
     [string]$BaseDll,
     [string]$CandidateDll,
@@ -54,6 +53,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if ($ShortDecode -lt 0 -or ($ShortDecode -gt 0 -and $ShortDecode -ge $Decode)) {
+    throw '-ShortDecode must be positive and less than -Decode when specified.'
+}
+if ($ShortDecode -eq 0 -and $Decode -gt 1) {
+    $ShortDecode = [Math]::Min(32, [Math]::Floor($Decode / 2))
+}
 
 function Invoke-Checked {
     param([string]$What, [scriptblock]$Command)
@@ -85,6 +90,10 @@ if ($BaseDll -or $CandidateDll) {
     if (-not (Get-Command bazelisk -ErrorAction SilentlyContinue)) {
         throw 'bazelisk is not on PATH. See docs/coffeelake-cpu.md for the build setup.'
     }
+    $bazelStartup = @()
+    if ($env:BAZEL_OUTPUT_BASE) {
+        $bazelStartup += "--output_base=$env:BAZEL_OUTPUT_BASE"
+    }
     $base = Join-Path $out 'base.dll'
     $candidate = Join-Path $out 'qc2w.dll'
     $combined = Join-Path $out 'qc2w_qc4w.dll'
@@ -92,17 +101,17 @@ if ($BaseDll -or $CandidateDll) {
     try {
         Write-Output 'Building the baseline DLL'
         Invoke-Checked 'Baseline build' {
-            bazelisk build -c opt --config=windows_x86_64 //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $base
         Write-Output 'Building the coffeelake_qc2w DLL'
         Invoke-Checked 'Coffee Lake build' {
-            bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 --config=coffeelake_qc2w //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $candidate
         Write-Output 'Building the coffeelake_qc2w + coffeelake_qc4w DLL'
         Invoke-Checked 'Coffee Lake INT2 + INT4 build' {
-            bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w --config=coffeelake_qc4w //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 --config=coffeelake_qc2w --config=coffeelake_qc4w //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $combined
     } finally {
@@ -152,22 +161,25 @@ if ($combined) {
 
 # 3. Speed: synthetic 256-token prefill, then decode, interleaved trials.
 $speed = Join-Path $out 'speed'
+$weights = Join-Path $out 'weights'
 Write-Output 'Measuring speed (this takes a while; keep other work off the machine)'
 Invoke-Checked 'Speed run' {
     & $venvPython $driver --model $Model @libraries --threads @Threads `
-        --case 1024:256 --decode $Decode --runs $Runs --out $speed
+        --case 1024:256 --decode $Decode --runs $Runs --cache-root $weights --out $speed
 }
 
-# 4. Quality: greedy decode on a fixed prompt must give the same text.
+# 4. Stream the same greedy prompt at both reply lengths and all thread counts.
 $prompt = Join-Path $out 'prompt.txt'
 $text = "Explain in a few paragraphs how a CPU cache hierarchy affects the " +
         "speed of matrix-vector multiplication, with one concrete example.`n"
 [System.IO.File]::WriteAllText($prompt, $text, (New-Object System.Text.UTF8Encoding $false))
 $quality = Join-Path $out 'quality'
-Write-Output 'Checking that both builds generate the same text'
-Invoke-Checked 'Quality run' {
-    & $venvPython $driver --model $Model @libraries --prompt-file $prompt `
-        --threads 4 --case 2048:0 --decode 64 --runs 1 --out $quality
+$replyLengths = @('--decode', $Decode)
+if ($ShortDecode) { $replyLengths += @('--decode', $ShortDecode) }
+Write-Output 'Measuring and comparing greedy streamed replies'
+Invoke-Checked 'Streaming run' {
+    & $venvPython $driver --model $Model @libraries --prompt-file $prompt --stream `
+        --threads @Threads --case 1024:0 @replyLengths --runs $Runs --cache-root $weights --out $quality
 }
 
 # 5. Report.

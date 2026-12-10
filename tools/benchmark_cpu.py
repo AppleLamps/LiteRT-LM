@@ -103,6 +103,7 @@ def run_worker(path, work):
       cache_dir=work["cache"],
   )
   score = None
+  first_text_s = None
   # Fixed-count mode uses the native benchmark's deterministic synthetic request.
   if not work["prompt_file"]:
     benchmark = Benchmark(
@@ -140,14 +141,22 @@ def run_worker(path, work):
       ) as session:
         cpu_start, start = time.process_time(), time.perf_counter()
         session.run_prefill([prompt])
-        response = session.run_decode()
+        if work.get("stream"):
+          texts = []
+          for chunk in session.run_decode_async():
+            if first_text_s is None:
+              first_text_s = time.perf_counter() - start
+            texts.extend(chunk.texts)
+          texts = ["".join(texts)] if texts else []
+        else:
+          texts = session.run_decode().texts
         elapsed = time.perf_counter() - start
         cpu = time.process_time() - cpu_start
         info = session.get_benchmark_info()
         peak = memory_peak()
-      if len(response.texts) != 1 or not info.last_decode_token_count:
+      if len(texts) != 1 or not info.last_decode_token_count:
         raise RuntimeError("The session did not produce a response")
-      output_sha256 = hashlib.sha256(response.texts[0].encode()).hexdigest()
+      output_sha256 = hashlib.sha256(texts[0].encode()).hexdigest()
       if work.get("score_file"):
         target = Path(work["score_file"]).read_bytes().decode("utf-8")
         with engine.create_session(apply_prompt_template=False) as session:
@@ -166,6 +175,8 @@ def run_worker(path, work):
       generation_s=elapsed, cpu_s=cpu, average_busy_logical_cores=cpu / elapsed,
       output_sha256=output_sha256, score=score,
   )
+  if first_text_s is not None:
+    result["time_to_first_text_s"] = first_text_s
   path.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 
@@ -184,7 +195,7 @@ def set_affinity(mask):
 def summarize(trials):
   metrics = (
       "last_prefill_tokens_per_second", "last_decode_tokens_per_second",
-      "time_to_first_token_in_second", "model_load_s", "generation_s",
+      "time_to_first_token_in_second", "time_to_first_text_s", "model_load_s", "generation_s",
       "peak_working_set_bytes", "peak_commit_bytes", "average_busy_logical_cores",
   )
   return {
@@ -217,8 +228,8 @@ def parse_library(value):
   return name, str(Path(path).resolve())
 
 
-def configuration_settings(config, decode):
-  model_info, library_info, (context, prefill), threads, affinity, speculation = config
+def configuration_settings(config):
+  model_info, library_info, (context, prefill), threads, affinity, speculation, decode = config
   model, model_hash = model_info
   label, _ = library_info
   return dict(model=str(model), model_sha256=model_hash, label=label,
@@ -232,13 +243,16 @@ def main():
   parser.add_argument("--library", type=parse_library, action="append")
   parser.add_argument("--threads", type=int, nargs="+", default=[4, 6, 8, 12])
   parser.add_argument("--case", type=parse_case, action="append")
-  parser.add_argument("--decode", type=int, default=128)
+  parser.add_argument("--decode", type=int, action="append",
+                      help="Maximum decode tokens (default: 128), repeat to interleave lengths")
   parser.add_argument("--runs", type=int, default=3)
   parser.add_argument("--timeout", type=int, default=900)
   parser.add_argument("--keep-going", action="store_true",
                       help="Record failed configurations and finish other trials")
   parser.add_argument("--out", type=Path, required=True)
   parser.add_argument("--prompt-file", type=Path)
+  parser.add_argument("--stream", action="store_true",
+                      help="Measure latency to the first streamed text from --prompt-file")
   parser.add_argument("--score-file", type=Path)
   parser.add_argument("--speculation", choices=("off", "on", "adaptive"),
                       action="append")
@@ -254,21 +268,22 @@ def main():
     parser.error("Use unique library labels")
   affinity_masks = [mask or None for mask in args.affinity_mask or [0]]
   speculation_modes = args.speculation or ["off"]
+  decode_lengths = args.decode or [128]
   if any(mask is not None and (os.name != "nt" or mask < 0) for mask in affinity_masks):
     parser.error("A nonzero affinity mask must be positive and requires Windows")
-  if min(args.runs, args.timeout, args.decode, *args.threads) <= 0:
+  if min(args.runs, args.timeout, *decode_lengths, *args.threads) <= 0:
     parser.error("Run counts, timeout, token count and thread counts must be positive")
-  if (speculation_modes != ["off"] or args.score_file) and not args.prompt_file:
-    parser.error("Speculative decoding and text scoring require --prompt-file")
+  if (speculation_modes != ["off"] or args.score_file or args.stream) and not args.prompt_file:
+    parser.error("Speculative decoding, text scoring and streaming require --prompt-file")
   for context, prefill in cases:
-    if bool(prefill) == bool(args.prompt_file) or context < prefill + args.decode:
+    if bool(prefill) == bool(args.prompt_file) or context < prefill + max(decode_lengths):
       parser.error("Provide a positive prefill count without a prompt, or zero with a prompt")
   paths = args.model + [path for path in (args.prompt_file, args.score_file) if path]
   if any(not path.is_file() for path in paths):
     parser.error("Every model, prompt and score path must be an existing file")
-  axes = (cases, args.threads, affinity_masks, speculation_modes)
+  axes = (cases, args.threads, affinity_masks, speculation_modes, decode_lengths)
   if any(len(axis) != len(set(axis)) for axis in axes):
-    parser.error("Cases, thread counts, affinity masks and speculation modes must be unique")
+    parser.error("Cases, thread counts, affinity masks, speculation modes and decode lengths must be unique")
   args.out.mkdir(parents=True)
   out = args.out.resolve()
   cache = args.cache_root.resolve() if args.cache_root else out / "weights"
@@ -293,8 +308,8 @@ def main():
       prompt_sha256=digest(args.prompt_file) if args.prompt_file else None,
       score_sha256=digest(args.score_file) if args.score_file else None,
       expected_runs=args.runs,
-      configurations=[configuration_settings(config, args.decode)
-                      for config in configurations],
+      stream=args.stream,
+      configurations=[configuration_settings(config) for config in configurations],
       libraries=[
           dict(label=name, path=path, sha256=digests.get(path))
           for name, path in libraries
@@ -307,7 +322,7 @@ def main():
     for index, config in enumerate(configurations):
       if config in failed_configs:
         continue
-      model_info, library_info, (context, prefill), threads, affinity, speculation = config
+      model_info, library_info, (context, prefill), threads, affinity, speculation, decode = config
       model, model_hash = model_info
       label, library = library_info
       name = f"r{iteration}-{index}"
@@ -319,8 +334,9 @@ def main():
         weight_cache.mkdir(parents=True, exist_ok=True)
       work = dict(
           model=str(model), model_sha256=model_hash, label=label, library=library,
-          threads=threads, context=context, prefill=prefill, decode=args.decode,
+          threads=threads, context=context, prefill=prefill, decode=decode,
           affinity=affinity, speculation=speculation,
+          stream=args.stream,
           prompt_file=str(args.prompt_file.resolve()) if args.prompt_file else None,
           score_file=str(args.score_file.resolve()) if args.score_file else None,
           cache=":nocache" if args.no_cache else str(weight_cache),
@@ -350,7 +366,7 @@ def main():
         )
         continue
       row = json.loads(path.read_text(encoding="utf-8"))
-      print(f"{name} {label} {model.name} {context}/{prefill} {threads}t "
+      print(f"{name} {label} {model.name} {context}/{prefill}/{decode} {threads}t "
             f"affinity={affinity} speculation={speculation} "
             f"{row['last_decode_tokens_per_second']:.2f} decode tok/s", flush=True)
       if iteration:
@@ -360,13 +376,13 @@ def main():
   for config, rows in samples.items():
     outputs = [row for row in rows if row["output_sha256"]]
     summaries.append(dict(
-        **configuration_settings(config, args.decode), runs=len(rows),
+        **configuration_settings(config), runs=len(rows),
         output_hashes=sorted({row["output_sha256"] for row in outputs}),
         output_token_counts=sorted({row["last_decode_token_count"] for row in outputs}),
         metrics=summarize(rows)))
   summaries.sort(key=lambda row: (row["model"], row["label"], row["context"],
                                   row["prefill"], row["threads"], row["affinity"],
-                                  row["speculation"]))
+                                  row["speculation"], row["decode"]))
   (out / "summary.json").write_text(json.dumps(summaries, indent=2), encoding="utf-8")
   if failures:
     sys.exit(1)
