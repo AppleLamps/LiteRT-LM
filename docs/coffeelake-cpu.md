@@ -271,8 +271,32 @@ it on top of the INT2 flag because that is how it would ship.
 
 The probe, `tools/benchmark_cpu_qc4w.cc`, passed 1,262,208 bitwise output
 comparisons per kernel. On a cloud Xeon the kernel-level gain was within
-run-to-run spread (7 to 13% at 8 MiB, 1 to 4% at 64 MiB), so treat the
-flag as unproven until the A/B on a Coffee Lake desktop shows a decode gain.
+run-to-run spread (7 to 13% at 8 MiB, 1 to 4% at 64 MiB).
+
+### Same-source Gemma 4 E2B IT A/B on Coffee Lake
+
+The three Windows DLLs from `4f2da26e` ran on an i7-8700K with Gemma 4 E2B IT
+(`18193810` SHA-256 prefix) on CPU. `tools/coffeelake_ab.ps1` used `-Threads
+2,4 -Runs 5 -ShortDecode 24 -Decode 128`, a single greedy prompt, and a
+1,024-token context. Each setting had five interleaved measured runs after
+warmup. The DLLs came from the same build source. [Windows DLL artifact](https://github.com/AppleLamps/LiteRT-LM/actions/runs/48465328918/artifacts/16367257201)
+
+Each cell shows median decode tokens/s, seconds from prefill start to first
+streamed text, and total request seconds after model initialization.
+
+| Reply tokens | Threads | Plain | INT2 | INT2 + INT4 |
+| ---: | ---: | ---: | ---: | ---: |
+| 24 | 2 | 18.70 / 0.958 / 1.995 | 15.74 / 1.112 / 2.317 | 17.04 / 1.025 / 2.191 |
+| 24 | 4 | 16.34 / 0.666 / 1.934 | 15.59 / 0.701 / 2.010 | 15.68 / 0.693 / 2.006 |
+| 128 | 2 | 19.72 / 0.971 / 7.202 | 18.99 / 1.091 / 7.672 | 19.89 / 0.975 / 7.158 |
+| 128 | 4 | 15.06 / 0.707 / 8.978 | 15.55 / 0.672 / 8.842 | 14.83 / 0.772 / 9.129 |
+
+At each reply cap, all variants and thread counts matched the greedy output
+SHA-256 and produced exactly the capped token count. All candidate decode
+ranges overlapped the corresponding plain ranges. Across the four settings,
+median decode rates had geometric means 5.5% lower for INT2 and 3.5% lower
+for INT2 + INT4 than plain. The measured workload gave no repeatable speedup.
+Both kernel flags remain opt-in.
 
 ### Worker wait policy
 
