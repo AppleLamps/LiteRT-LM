@@ -247,11 +247,16 @@ model SHA-256 and reads the expected runs from `machine.json`. Rerun benchmarks
 from older summaries that do not include the plan. Pass `-BaseDll`,
 `-CandidateDll` and optionally `-CombinedDll` to re-measure existing DLLs.
 
+Set `BAZEL_OUTPUT_BASE` to a short, writable absolute path such as `C:/b` if
+MSVC reports a missing object under `bazel-out`. The smoke and A/B scripts
+pass this path to Bazel before the build command.
+
 The `Coffee Lake Windows smoke test` workflow checks all three Bazel compile
 configurations, runs a CPU decode with each DLL, and verifies all four
 patched AVX2 paths with XNNPACK's fully connected operators in a trace build.
-Its `coffeelake-windows-dlls` artifact contains the three tested DLLs and
-the decode records. Use the DLLs from a single run for the local A/B.
+Its `coffeelake-windows-dlls` artifact preserves build and decode outputs,
+including diagnostics if a step fails. Use all three DLLs from a successful
+decode smoke step for the local A/B.
 
 ### AVX2 INT4 experiment
 

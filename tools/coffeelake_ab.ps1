@@ -90,6 +90,10 @@ if ($BaseDll -or $CandidateDll) {
     if (-not (Get-Command bazelisk -ErrorAction SilentlyContinue)) {
         throw 'bazelisk is not on PATH. See docs/coffeelake-cpu.md for the build setup.'
     }
+    $bazelStartup = @()
+    if ($env:BAZEL_OUTPUT_BASE) {
+        $bazelStartup += "--output_base=$env:BAZEL_OUTPUT_BASE"
+    }
     $base = Join-Path $out 'base.dll'
     $candidate = Join-Path $out 'qc2w.dll'
     $combined = Join-Path $out 'qc2w_qc4w.dll'
@@ -97,17 +101,17 @@ if ($BaseDll -or $CandidateDll) {
     try {
         Write-Output 'Building the baseline DLL'
         Invoke-Checked 'Baseline build' {
-            bazelisk build -c opt --config=windows_x86_64 //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $base
         Write-Output 'Building the coffeelake_qc2w DLL'
         Invoke-Checked 'Coffee Lake build' {
-            bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 --config=coffeelake_qc2w //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $candidate
         Write-Output 'Building the coffeelake_qc2w + coffeelake_qc4w DLL'
         Invoke-Checked 'Coffee Lake INT2 + INT4 build' {
-            bazelisk build -c opt --config=windows_x86_64 --config=coffeelake_qc2w --config=coffeelake_qc4w //c:litert-lm
+            bazelisk @bazelStartup build -c opt --config=windows_x86_64 --config=coffeelake_qc2w --config=coffeelake_qc4w //c:litert-lm
         }
         Copy-Item -LiteralPath 'bazel-bin/c/litert-lm.dll' -Destination $combined
     } finally {

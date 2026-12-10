@@ -40,6 +40,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     env:
+      # Rust generates object paths that exceed the MSVC linker limit in the default output tree.
+      BAZEL_OUTPUT_BASE: C:/b
       BAZEL_SH: C:\Program Files\Git\usr\bin\bash.exe
       ANDROID_NDK_HOME: ''
       ANDROID_NDK_ROOT: ''
@@ -72,20 +74,21 @@ jobs:
             throw 'Bazel repository rules must find Git for Windows Bash first'
           }
           python tools/coffeelake_windows_smoke.py --check dlls --output "$env:RUNNER_TEMP/coffeelake-smoke"
-      - name: Save validated Windows DLLs and decode records
+      - name: Save Windows DLLs and decode records
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
         uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874 # v4.4.0
         with:
           name: coffeelake-windows-dlls
           path: |
             ${{ runner.temp }}/coffeelake-smoke/*.dll
             ${{ runner.temp }}/coffeelake-smoke/decode
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.smoke.outcome == 'success' && 'error' || 'ignore' }}
       - name: Check the four AVX2 dispatch paths
         run: python tools/coffeelake_windows_smoke.py --check dispatch
       - name: Test callback cancellation during session release
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: >-
-          bazelisk.exe test -c opt --config=windows_x86_64 --test_output=all
+          bazelisk.exe --output_base="$env:BAZEL_OUTPUT_BASE" test -c opt --config=windows_x86_64 --test_output=all
           --nocache_test_results
           '--test_filter=*CancelFromDecodeCallbackThenRelease*DoesNotDeadlock*'
           //runtime/framework/resource_management:execution_manager_test

@@ -49,8 +49,10 @@ def run_bazel(command, *args, capture=False):
   executable = shutil.which("bazelisk.exe") or shutil.which("bazel.exe")
   if executable is None:
     raise RuntimeError("Install the native Bazelisk executable before running the smoke test")
+  output_base = os.environ.get("BAZEL_OUTPUT_BASE")
+  startup = [f"--output_base={output_base}"] if output_base else []
   result = subprocess.run(
-      [executable, *command, "-c", "opt", "--config=windows_x86_64", *args],
+      [executable, *startup, *command, "-c", "opt", "--config=windows_x86_64", *args],
       cwd=REPO, check=True, text=True,
       stdout=subprocess.PIPE if capture else None,
   )
