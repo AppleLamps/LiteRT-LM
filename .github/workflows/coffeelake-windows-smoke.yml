@@ -26,6 +26,11 @@ on:
       - 'tools/benchmark_cpu.py'
       - '.github/workflows/coffeelake-windows-smoke.yml'
   workflow_dispatch:
+    inputs:
+      dispatch_only:
+        description: Run only the XNNPACK AVX2 dispatch check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,6 +74,7 @@ jobs:
           python -m pip install litert-lm-api==0.20.1
       - name: Check and decode the three DLL builds
         id: smoke
+        if: ${{ !inputs.dispatch_only }}
         run: |
           if ((Get-Command bash.exe).Source -ne $env:BAZEL_SH) {
             throw 'Bazel repository rules must find Git for Windows Bash first'
@@ -86,7 +92,7 @@ jobs:
       - name: Check the four AVX2 dispatch paths
         run: python tools/coffeelake_windows_smoke.py --check dispatch
       - name: Test callback cancellation during session release
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.dispatch_only && steps.dependencies.outcome == 'success' }}
         run: >-
           bazelisk.exe --output_base="$env:BAZEL_OUTPUT_BASE" test -c opt --config=windows_x86_64 --test_output=all
           --nocache_test_results

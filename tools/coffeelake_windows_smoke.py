@@ -41,7 +41,12 @@ BUILDS = {
     "qc2w": ("QC2W",),
     "qc2w_qc4w": ("QC2W", "QC4W"),
 }
-DISPATCH_MARKERS = {"qd8_f32_qc2w", "qs8_qc2w", "qd8_f32_qc4w", "qs8_qc4w"}
+DISPATCH_TESTS = {
+    "Qs8Qc2w": "qs8_qc2w",
+    "Qd8F32Qc2w": "qd8_f32_qc2w",
+    "Qs8Qc4w": "qs8_qc4w",
+    "Qdu8F32Qc4w": "qd8_f32_qc4w",
+}
 
 
 def run_bazel(command, *args, capture=False):
@@ -116,18 +121,30 @@ def smoke_dlls(output):
 
 def smoke_dispatch():
   # The test fixture limits XNNPACK to the runner's detected AVX2-era ISAs.
-  output = run_bazel(
-      ("test",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
+  run_bazel(
+      ("build",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
       "--per_file_copt=(fully-connected-nc[.]cc|"
       "qc[24]w-gemm-1x8c8-minmax-avx2-madd(-prfm)?[.]c)$"
-      "@-DLITERT_LM_COFFEELAKE_TRACE", "--test_output=all",
-      "--nocache_test_results", "--test_filter=CoffeeLakeDispatch.*",
-      "@XNNPACK//test/operators:fully_connected_nc_test", capture=True,
+      "@-DLITERT_LM_COFFEELAKE_TRACE",
+      "@XNNPACK//test/operators:fully_connected_nc_test",
   )
-  print(output, flush=True)
-  actual = set(re.findall(r"coffeelake-dispatch: (\w+)", output))
-  if actual != DISPATCH_MARKERS:
-    raise RuntimeError(f"Expected all four XNNPACK dispatches, observed {sorted(actual)}")
+  # The Bazel Windows test log ended mid-suite while reporting a pass. Capture
+  # the process output and exit status directly, then check each test and trace.
+  test = REPO / "bazel-bin/external/XNNPACK/test/operators/fully_connected_nc_test.exe"
+  result = subprocess.run(
+      [test, "--gtest_filter=CoffeeLakeDispatch.*"], cwd=REPO, text=True,
+      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+  )
+  print(result.stdout, flush=True)
+  if result.returncode:
+    raise RuntimeError(f"XNNPACK dispatch test exited with 0x{result.returncode:08X}")
+  passed = set(re.findall(r"^\[ +OK +\] CoffeeLakeDispatch\.(\w+)",
+                          result.stdout, re.MULTILINE))
+  traced = set(re.findall(r"coffeelake-dispatch: (\w+)", result.stdout))
+  missing = {test for test, marker in DISPATCH_TESTS.items()
+             if test not in passed or marker not in traced}
+  if missing:
+    raise RuntimeError(f"Missing a pass or trace for {sorted(missing)}")
 
 
 def main():
