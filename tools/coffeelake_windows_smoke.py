@@ -105,14 +105,11 @@ def smoke_dlls(output):
 
 
 def smoke_dispatch():
-  # The hosted CPU can support newer ISAs than Coffee Lake. Disable the
-  # higher-priority XNNPACK paths only in this dispatch test.
-  newer_arches = ("avx512amx", "avx512vnnigfni", "avx512vnni", "avx512skx",
-                  "avx256skx", "avx256vnni", "avxvnni")
+  # The test fixture limits XNNPACK to the runner's detected AVX2-era ISAs.
   output = run_bazel(
       ("test",), "--config=coffeelake_qc2w", "--config=coffeelake_qc4w",
-      *(f"--define=xnn_enable_{arch}=false" for arch in newer_arches),
-      "--per_file_copt=qc[24]w-gemm-1x8c8-minmax-avx2-madd(-prfm)?[.]c$"
+      "--per_file_copt=(fully-connected-nc[.]cc|"
+      "qc[24]w-gemm-1x8c8-minmax-avx2-madd(-prfm)?[.]c)$"
       "@-DLITERT_LM_COFFEELAKE_TRACE", "--test_output=all",
       "--nocache_test_results", "--test_filter=CoffeeLakeDispatch.*",
       "@XNNPACK//test/operators:fully_connected_nc_test", capture=True,

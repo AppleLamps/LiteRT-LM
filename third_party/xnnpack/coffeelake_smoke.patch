@@ -127,12 +127,38 @@ diff --git a/src/qs8-qc4w-gemm/gen/qs8-qc4w-gemm-1x8c8-minmax-avx2-madd-prfm.c b
 diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connected-nc.cc
 --- a/test/operators/fully-connected-nc.cc
 +++ b/test/operators/fully-connected-nc.cc
-@@ -23,6 +23,68 @@
+@@ -19,10 +19,97 @@
+ #include <gtest/gtest.h>
+ #include "include/xnnpack.h"
+ #include "src/xnnpack/common.h"
++#include "src/xnnpack/hardware-config.h"
+ #include "src/xnnpack/internal.h"
  #include "src/xnnpack/isa-checks.h"
  #include "src/xnnpack/math.h"
  #include "test/operators/fully-connected-operator-tester.h"
 +
-+TEST(CoffeeLakeDispatch, Qs8Qc2w) {
++#if defined(LITERT_LM_COFFEELAKE_TRACE) && (XNN_ARCH_X86 || XNN_ARCH_X86_64)
++namespace {
++
++class CoffeeLakeDispatch : public testing::Test {
++ protected:
++  void SetUp() override {
++    const xnn_hardware_config* detected = xnn_init_hardware_config();
++    ASSERT_NE(detected, nullptr);
++    ASSERT_TRUE(detected->arch_flags & xnn_arch_x86_avx2);
++    ASSERT_TRUE(detected->arch_flags & xnn_arch_x86_fma3);
++    xnn_hardware_config avx2 = *detected;
++    avx2.arch_flags &= xnn_arch_x86_sse | xnn_arch_x86_sse2 |
++                       xnn_arch_x86_ssse3 | xnn_arch_x86_sse4_1 |
++                       xnn_arch_x86_avx | xnn_arch_x86_f16c |
++                       xnn_arch_x86_fma3 | xnn_arch_x86_avx2;
++    xnn_set_hardware_config(&avx2);
++  }
++
++  void TearDown() override { xnn_reset_hardware_config(); }
++};
++
++TEST_F(CoffeeLakeDispatch, Qs8Qc2w) {
 +  FullyConnectedOperatorTester()
 +      .batch_size(1)
 +      .input_channels(64)
@@ -141,7 +167,7 @@ diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connect
 +      .TestQS8QC2W();
 +}
 +
-+TEST(CoffeeLakeDispatch, Qd8F32Qc2w) {
++TEST_F(CoffeeLakeDispatch, Qd8F32Qc2w) {
 +  FullyConnectedOperatorTester()
 +      .batch_size(1)
 +      .input_channels(64)
@@ -150,7 +176,7 @@ diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connect
 +      .TestQD8F32QC2W();
 +}
 +
-+TEST(CoffeeLakeDispatch, Qs8Qc4w) {
++TEST_F(CoffeeLakeDispatch, Qs8Qc4w) {
 +  FullyConnectedOperatorTester()
 +      .batch_size(1)
 +      .input_channels(64)
@@ -159,7 +185,7 @@ diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connect
 +      .TestQS8QC4W();
 +}
 +
-+TEST(CoffeeLakeDispatch, Qdu8F32Qc4w) {
++TEST_F(CoffeeLakeDispatch, Qdu8F32Qc4w) {
 +  constexpr size_t kInputChannels = 64;
 +  constexpr size_t kOutputChannels = 9;
 +  std::array<uint8_t, kInputChannels + XNN_EXTRA_BYTES> input;
@@ -193,6 +219,20 @@ diff --git a/test/operators/fully-connected-nc.cc b/test/operators/fully-connect
 +    EXPECT_FLOAT_EQ(value, 8.0f);
 +  }
 +}
++
++}  // namespace
++#endif
  
  TEST(FULLY_CONNECTED_NC_QS8, unit_batch) {
    FullyConnectedOperatorTester()
+diff --git a/test/operators/BUILD b/test/operators/BUILD
+--- a/test/operators/BUILD
++++ b/test/operators/BUILD
+@@ -251,6 +251,7 @@
+     deps = OPERATOR_TEST_DEPS + [
+         "//:isa_checks",
+         "//:operator_h",
++        "//src/configs:hardware_config",
+     ],
+ )
+ 
