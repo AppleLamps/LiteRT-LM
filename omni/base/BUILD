@@ -193,6 +193,7 @@ cc_library(
 cc_test(
     name = "model_utils_test",
     srcs = ["model_utils_test.cc"],
+    data = ["//runtime/testdata:test_lm_tflite_weights.litertlm"],
     deps = [
         ":model_cache",
         ":model_resources",
@@ -220,6 +221,7 @@ cc_test(
         "//omni/testing:test_bundle_utils",
         "//runtime/components:model_resources",
         "//runtime/core:engine_advanced_impl",  # buildcleaner: keep
+        "//runtime/engine:engine_settings",
         "//runtime/executor:executor_settings_base",
         "//runtime/proto:llm_metadata_cc_proto",
         "//runtime/proto:speech2text_metadata_cc_proto",

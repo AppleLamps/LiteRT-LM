@@ -509,6 +509,9 @@ absl::StatusOr<std::unique_ptr<CompiledModel>> CreateCompiledModel(
   if (lm_resources != nullptr) {
     ABSL_ASSIGN_OR_RETURN(absl::string_view model_buffer,
                           lm_resources->GetTFLiteModelBuffer(model_type));
+    // Bind the TFLiteWeights sections that the model references, if any.
+    ABSL_RETURN_IF_ERROR(
+        lm::SetExternalWeightOptions(*lm_resources, model_type, options));
     LITERT_ASSIGN_OR_RETURN(
         auto comp_model,
         CompiledModel::Create(
@@ -658,6 +661,21 @@ absl::StatusOr<std::unique_ptr<LiteRtLmEngineRunner>> CreateLmEngineRunner(
           ->SetLitertDispatchLibDir(options.litert_dispatch_lib_dir);
     }
   }
+  return CreateLmEngineRunner(std::move(engine_settings));
+}
+
+absl::StatusOr<std::unique_ptr<LiteRtLmEngineRunner>> CreateLmEngineRunner(
+    lm::EngineSettings engine_settings) {
+  const lm::ModelAssets& model_assets =
+      engine_settings.GetMainExecutorSettings().GetModelAssets();
+  const auto path_or = model_assets.GetPath();
+  const std::string path =
+      path_or.ok() ? std::string(*path_or) : std::string();
+  if (!path.empty() && !model_assets.HasScopedFile()) {
+    ABSL_RETURN_IF_ERROR(CheckFileReadable(path));
+  }
+  ABSL_ASSIGN_OR_RETURN(auto shared_scoped_file,
+                        model_assets.GetOrCreateScopedFile());
   ABSL_ASSIGN_OR_RETURN(auto model_resources,
                         CreateModelResources(path, shared_scoped_file));
   ABSL_ASSIGN_OR_RETURN(auto engine, lm::EngineFactory::CreateDefault(

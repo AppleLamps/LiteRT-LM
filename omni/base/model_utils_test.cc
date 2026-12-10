@@ -51,6 +51,7 @@
 #include "omni/omni_engine.h"
 #include "omni/testing/test_bundle_utils.h"
 #include "runtime/components/model_resources.h"
+#include "runtime/engine/engine_settings.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "runtime/proto/llm_metadata.pb.h"
 #include "runtime/proto/speech2text_metadata.pb.h"
@@ -254,6 +255,40 @@ TEST(ModelUtilsTest, CreateLmEngineRunnerNonExistent) {
     EXPECT_THAT(CreateLmEngineRunner(*env_expected, options, "model.litertlm"),
                 StatusIs(absl::StatusCode::kNotFound));
   }
+}
+
+TEST(ModelUtilsTest, CreateLmEngineRunnerFromEngineSettingsValidatesAndOpens) {
+  {
+    ASSERT_OK_AND_ASSIGN(
+        auto model_assets,
+        lm::ModelAssets::Create("/non/existent/model.litertlm"));
+    ASSERT_OK_AND_ASSIGN(auto engine_settings,
+                         lm::EngineSettings::CreateDefault(
+                             std::move(model_assets), lm::Backend::CPU,
+                             /*vision_backend=*/std::nullopt,
+                             /*audio_backend=*/lm::Backend::CPU));
+    EXPECT_THAT(CreateLmEngineRunner(std::move(engine_settings)),
+                StatusIs(absl::StatusCode::kNotFound));
+  }
+
+  // Path-only `ModelAssets` pointing to a readable (non-bundle) file passes
+  // `CheckFileReadable` and opens a `ScopedFile` via `GetOrCreateScopedFile()`.
+  const std::filesystem::path dummy_path =
+      std::filesystem::path(::testing::TempDir()) / "dummy_engine.litertlm";
+  std::ofstream(dummy_path) << "not a valid litertlm bundle";
+  {
+    ASSERT_OK_AND_ASSIGN(auto model_assets,
+                         lm::ModelAssets::Create(dummy_path.string()));
+    ASSERT_OK_AND_ASSIGN(auto engine_settings,
+                         lm::EngineSettings::CreateDefault(
+                             std::move(model_assets), lm::Backend::CPU,
+                             /*vision_backend=*/std::nullopt,
+                             /*audio_backend=*/lm::Backend::CPU));
+    const auto status = CreateLmEngineRunner(std::move(engine_settings));
+    EXPECT_FALSE(status.ok());
+    EXPECT_NE(status.status().code(), absl::StatusCode::kNotFound);
+  }
+  std::filesystem::remove(dummy_path);
 }
 
 TEST(ModelUtilsTest, ParseOmniBackend) {
@@ -838,6 +873,29 @@ TEST(ModelUtilsTest, CreateCompilationOptionsPropagatesGpuPrecision) {
                        GpuOptions::Precision::kFp32),
                    kLiteRtDelegatePrecisionFp32, "_fp32");
   std::filesystem::remove_all(dir);
+}
+
+TEST(ModelUtilsTest, CreateCompiledModelBindsTfLiteWeightsSection) {
+  // The prefill/decode model of this bundle references weights in the
+  // bundle's TFLiteWeights sections.
+  const std::filesystem::path model_path =
+      std::filesystem::path(::testing::SrcDir()) /
+      "litert_lm/runtime/testdata/test_lm_tflite_weights.litertlm";
+  ASSERT_OK_AND_ASSIGN(auto lm_res,
+                       CreateLmModelResources(model_path.string()));
+  auto env = Environment::Create({});
+  ASSERT_TRUE(env.HasValue());
+  OmniEngine::Settings settings;
+  settings.model_path = model_path.string();
+  settings.cache_dir = ":nocache";
+  settings.num_threads = 1;
+  ASSERT_OK_AND_ASSIGN(
+      auto compiled,
+      CreateCpuSubmodelCompiledModel(
+          "tflite_weights_test", settings, *env, lm_res.get(),
+          lm::proto::LlmMetadata::TF_LITE_PREFILL_DECODE,
+          /*selected_signatures=*/{}));
+  EXPECT_NE(compiled, nullptr);
 }
 
 }  // namespace
