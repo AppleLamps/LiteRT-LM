@@ -60,9 +60,15 @@ def run_bazel(command, *args, capture=False):
 def check_compile_actions(enabled, graph):
   seen = set()
   for action in graph.get("actions", []):
-    args = list(action.get("arguments", []))
-    for params in action.get("paramFiles", []):
-      args.extend(params.get("arguments", []))
+    args = []
+    for argument in action.get("arguments", []):
+      argument = argument.strip('"')
+      if argument.startswith("@"):
+        # MSVC compile actions hold their arguments in an on-disk response file.
+        # Bazel 7.6 does not include this file's contents in the aquery graph.
+        args.extend((REPO / argument[1:]).read_text(encoding="utf-8").splitlines())
+      else:
+        args.append(argument)
     sources = {match[1] for arg in args
                if (match := KERNEL_SOURCE.search(arg.strip('"')))}
     if not sources:
@@ -90,11 +96,10 @@ def smoke_dlls(output):
   for label, enabled in BUILDS.items():
     print(f"Checking {label} Windows DLL", flush=True)
     configs = [f"--config=coffeelake_{kind.lower()}" for kind in enabled]
-    graph = run_bazel(("aquery",), *configs, "--output=jsonproto",
-                      "--include_param_files", query, capture=True)
+    graph = run_bazel(("aquery",), *configs, "--output=jsonproto", query, capture=True)
+    run_bazel(("build",), *configs, "--materialize_param_files", "//c:litert-lm")
     check_compile_actions(enabled, json.loads(graph))
     print(f"{label}: expected defines verified for all four sources", flush=True)
-    run_bazel(("build",), *configs, "//c:litert-lm")
     target = output / f"{label}.dll"
     shutil.copyfile(REPO / "bazel-bin/c/litert-lm.dll", target)
     libraries.extend(("--library", f"{label}={target}"))
