@@ -44,9 +44,10 @@ DISPATCH_MARKERS = {"qd8_f32_qc2w", "qs8_qc2w", "qd8_f32_qc4w", "qs8_qc4w"}
 
 
 def run_bazel(command, *args, capture=False):
-  executable = shutil.which("bazelisk") or shutil.which("bazel")
+  # A .cmd shim reparses the aquery expression through cmd.exe.
+  executable = shutil.which("bazelisk.exe") or shutil.which("bazel.exe")
   if executable is None:
-    raise RuntimeError("Install Bazelisk before running the smoke test")
+    raise RuntimeError("Install the native Bazelisk executable before running the smoke test")
   result = subprocess.run(
       [executable, *command, "-c", "opt", "--config=windows_x86_64", *args],
       cwd=REPO, check=True, text=True,

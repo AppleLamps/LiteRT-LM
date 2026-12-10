@@ -51,7 +51,7 @@ jobs:
           python-version: '3.13'
       - name: Install smoke-test dependencies
         run: |
-          if (-not (Get-Command bazelisk -ErrorAction SilentlyContinue)) {
+          if (-not (Get-Command bazelisk.exe -ErrorAction SilentlyContinue)) {
             choco install bazelisk -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -60,6 +60,6 @@ jobs:
         run: python tools/coffeelake_windows_smoke.py
       - name: Test callback cancellation during session release
         run: >-
-          bazelisk test --config=windows_x86_64 --test_output=errors
+          bazelisk.exe test --config=windows_x86_64 --test_output=errors
           '--test_filter=*CancelFromDecodeCallbackThenRelease*DoesNotDeadlock*'
           //runtime/framework/resource_management:execution_manager_test
